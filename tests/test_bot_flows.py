@@ -83,12 +83,15 @@ def test_group_admin_gets_separate_message_for_each_member(monkeypatch):
         db.commit()
         texts = menus.collect_subscription_messages(db, admin)
         member_view = menus.collect_subscription_messages(db, kid)
-    assert len(texts) == 3
+    assert len(texts) == 4
     assert "Дата оплаты до" in texts[0]
     assert texts[1].startswith("Подписка участника группы\n👤 Kid") and "https://panel.example/sub/abc" in texts[1]
     assert "Дата оплаты" not in texts[1] and "Цена" not in texts[1]  # у участника только ссылки
-    assert texts[2] == "👤 NoSub\nПодписки нет."
-    assert len(member_view) == 1 and "только администратор" in member_view[0]
+    # мульти-подписка участника (у него есть активная подписка и ссылка) - сразу после его ссылок
+    assert texts[2].startswith("🔗 Мульти-подписка участника группы\n👤 Kid") and "/sub/bulk/" in texts[2]
+    assert texts[3] == "👤 NoSub\nПодписки нет."
+    assert len(member_view) == 2 and "только администратор" in member_view[0]
+    assert member_view[1].startswith("🔗 Мульти-подписка\n")
 
 
 # ----------------------------------------------------------------- оплата

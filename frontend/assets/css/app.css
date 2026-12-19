@@ -2749,3 +2749,8 @@
             white-space: pre-wrap;
             overflow-wrap: anywhere;
         }
+
+        .work-bulk-status {
+            white-space: pre-line;
+            overflow-wrap: anywhere;
+        }

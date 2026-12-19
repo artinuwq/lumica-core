@@ -52,6 +52,8 @@ const statusCard = document.getElementById("status-card");
         const adminInboundVisibilityUrl = (panelInboundId) => `${window.location.origin}/api/admin/inbounds/${panelInboundId}/visibility`;
         const adminInboundClientsUrl = (panelInboundId) => `${window.location.origin}/api/admin/inbounds/${panelInboundId}/clients`;
         const adminUserBindingsUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bindings`;
+        const adminUserBulkUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk`;
+        const adminUserBulkRotateUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/rotate`;
         const adminUserOverviewUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/overview`;
         const adminUserRoleUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/role`;
         const adminUserSubscriptionUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/subscription`;
@@ -278,6 +280,10 @@ const statusCard = document.getElementById("status-card");
             [workClientsFiltersOverlayEl, "Фильтры"],
         ]);
         const workSubTypeChipsEl = document.getElementById("work-sub-type-chips");
+        const workBulkCopyBtnEl = document.getElementById("work-bulk-copy-btn");
+        const workBulkXrayBtnEl = document.getElementById("work-bulk-xray-btn");
+        const workBulkRotateBtnEl = document.getElementById("work-bulk-rotate-btn");
+        const workBulkStatusEl = document.getElementById("work-bulk-status");
         const workSubNotesSaveBtnEl = document.getElementById("work-sub-notes-save-btn");
         const workSubNotesStatusEl = document.getElementById("work-sub-notes-status");
         const workClientGroupStatusEl = document.getElementById("work-client-group-status");
@@ -6363,6 +6369,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         async function loadSelectedUserBindings() {
+            setWorkBulkStatus("");
             if (!workState.selectedUserId) {
                 workState.bindings = [];
                 renderExistingBindings([]);
@@ -7612,6 +7619,87 @@ const statusCard = document.getElementById("status-card");
             workSubTypeChipsEl.querySelectorAll("[data-sub-type]").forEach((chip) => {
                 chip.classList.toggle("active", chip === btn);
             });
+        });
+
+
+        // ---- Мульти-подписка (Bulk): копирование ссылки клиента, порядок серверов по приоритету Lumica
+        function setWorkBulkStatus(message, tone = "") {
+            if (!workBulkStatusEl) return;
+            workBulkStatusEl.classList.remove("success", "error");
+            if (!message) {
+                workBulkStatusEl.textContent = "";
+                workBulkStatusEl.classList.add("hidden");
+                return;
+            }
+            if (tone === "success" || tone === "error") workBulkStatusEl.classList.add(tone);
+            workBulkStatusEl.textContent = message;
+            workBulkStatusEl.classList.remove("hidden");
+        }
+
+        function describeWorkBulk(info, copiedLabel) {
+            const lines = [];
+            if (copiedLabel) lines.push(copiedLabel);
+            if (info && info.active === false) {
+                lines.push("⚠️ Подписка клиента не активна: по ссылке ничего не откроется.");
+            }
+            const servers = Array.isArray(info?.servers) ? info.servers : [];
+            if (!servers.length) {
+                lines.push("Серверов пока нет: у клиента нет подключений со ссылкой подписки.");
+            } else {
+                const total = Number(info?.count || servers.length);
+                const stale = Number(info?.stale_count || 0);
+                lines.push(`Серверов: ${total}${stale ? `, устаревших: ${stale}` : ""}`);
+                servers.slice(0, 12).forEach((srv, idx) => {
+                    const role = srv.role === "primary" ? "основной" : (srv.role === "fallback" ? "запасной" : "—");
+                    const name = String(srv.name || srv.host || `сервер ${idx + 1}`);
+                    lines.push(`${idx + 1}. ${name} (${role})${srv.stale ? " • не обновлялся" : ""}`);
+                });
+            }
+            const skipped = Array.isArray(info?.xray_skipped) ? info.xray_skipped.length : 0;
+            if (skipped) lines.push(`В автовыборе нет серверов: ${skipped} (не поддерживаются ядром)`);
+            return lines.join("\n");
+        }
+
+        async function copyWorkBulkLink(kind) {
+            const userId = Number(workState.selectedUserId || 0);
+            if (!userId) return;
+            const btn = kind === "xray" ? workBulkXrayBtnEl : workBulkCopyBtnEl;
+            if (btn) btn.disabled = true;
+            setWorkBulkStatus("Готовлю ссылку…");
+            try {
+                const info = await fetchJson(adminUserBulkUrl(userId), false);
+                const url = kind === "xray" ? info.xray_url : info.url;
+                try {
+                    await copyToClipboard(url);
+                    setWorkBulkStatus(describeWorkBulk(info, "Ссылка скопирована"), "success");
+                } catch (_copyErr) {
+                    // Буфер недоступен (например, после ожидания ответа): показываем ссылку для ручного копирования.
+                    setWorkBulkStatus(`${describeWorkBulk(info, "Не удалось скопировать автоматически. Ссылка:")}\n${url}`, "error");
+                }
+            } catch (err) {
+                console.error("bulk link error:", err);
+                setWorkBulkStatus(err?.message || "Не удалось получить ссылку", "error");
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
+        workBulkCopyBtnEl?.addEventListener("click", () => copyWorkBulkLink("classic"));
+        workBulkXrayBtnEl?.addEventListener("click", () => copyWorkBulkLink("xray"));
+        workBulkRotateBtnEl?.addEventListener("click", async () => {
+            const userId = Number(workState.selectedUserId || 0);
+            if (!userId) return;
+            if (!window.confirm("Перевыпустить ссылку? Старая перестанет работать у клиента.")) return;
+            workBulkRotateBtnEl.disabled = true;
+            try {
+                await postJson(adminUserBulkRotateUrl(userId), {});
+                setWorkBulkStatus("Ссылка перевыпущена. Старая больше не работает.", "success");
+            } catch (err) {
+                console.error("bulk rotate error:", err);
+                setWorkBulkStatus(err?.message || "Не удалось перевыпустить ссылку", "error");
+            } finally {
+                workBulkRotateBtnEl.disabled = false;
+            }
         });
 
         function setWorkSubNotesStatus(message, tone = "") {

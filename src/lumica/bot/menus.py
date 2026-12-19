@@ -18,6 +18,8 @@ from lumica.domain.models import (
 from lumica.infra.db import SessionLocal
 from lumica.services import groups as group_service
 from lumica.services import subscription_links as subscription_links_module
+from lumica.services.bulk.links import bulk_urls, public_base_url
+from lumica.services.bulk.service import get_or_create_token, has_active_subscription, has_bulk_sources
 from lumica.services.panel_labels import server_code
 from lumica.services.roles import is_authorized, load_role_bindings, role_allows
 
@@ -328,6 +330,35 @@ def format_subscription_message(
     return "\n".join(lines)
 
 
+def format_multi_subscription_message(url: str, xray_url: str, *, owner_name: str | None = None) -> str:
+    """HTML-текст «Мульти-подписки»: все серверы клиента в одной ссылке."""
+    lines = ["🔗 Мульти-подписка участника группы" if owner_name else "🔗 Мульти-подписка"]
+    if owner_name:
+        lines.append(f"👤 {html.escape(owner_name)}")
+    lines += [
+        "Все серверы в одной ссылке. Основной и запасные серверы выбирает Lumica.",
+        "",
+        "Обычная ссылка (Happ, v2rayNG и другие приложения):",
+        f"<blockquote><code>{html.escape(url)}</code></blockquote>",
+        "",
+        "С автовыбором сервера (Incy и другие приложения на ядре Xray):",
+        f"<blockquote><code>{html.escape(xray_url)}</code></blockquote>",
+    ]
+    return "\n".join(lines)
+
+
+def multi_subscription_message(db, user: User, *, owner_name: str | None = None) -> str | None:
+    """Сообщение с Bulk-ссылкой или None, если выдавать нечего: подписка не активна,
+    у клиента нет подключений со ссылкой или не удалось определить адрес сервиса."""
+    if not (has_active_subscription(db, user.id) and has_bulk_sources(db, user.id)):
+        return None
+    base = public_base_url(webapp_url())
+    if not base:
+        return None
+    url, xray_url = bulk_urls(get_or_create_token(db, user.id), base)
+    return format_multi_subscription_message(url, xray_url, owner_name=owner_name)
+
+
 def _display_name(user: User) -> str:
     return user.name or (f"@{user.username}" if user.username else f"id{user.telegram_id}")
 
@@ -365,6 +396,9 @@ def collect_subscription_messages(db, user: User | None) -> list[str]:
             messages.append("Подписок пока нет.")
     for item in own:
         messages.append(format_subscription_message(item, subscription_links(db, item), hide_billing=hide_billing))
+    multi = multi_subscription_message(db, user)
+    if multi:
+        messages.append(multi)
 
     if is_group_admin:
         members = db.query(User).filter(User.group_id == group.id, User.id != user.id).order_by(User.id.asc()).all()
@@ -380,13 +414,18 @@ def collect_subscription_messages(db, user: User | None) -> list[str]:
                 continue
             for item in member_subs:
                 messages.append(format_subscription_message(item, subscription_links(db, item), owner_name=name))
+            member_multi = multi_subscription_message(db, member, owner_name=name)
+            if member_multi:
+                messages.append(member_multi)
     return messages
 
 
 def _load_subscription_texts(telegram_id: int) -> list[str]:
     with SessionLocal() as db:
         user = db.query(User).filter(User.telegram_id == str(telegram_id)).first()
-        return collect_subscription_messages(db, user)
+        texts = collect_subscription_messages(db, user)
+        db.commit()  # токен Bulk-ссылки создаётся при первом запросе - его нужно сохранить
+        return texts
 
 
 async def send_subscription_info(message: types.Message, tg_user: types.User) -> None:

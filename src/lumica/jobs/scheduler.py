@@ -16,6 +16,9 @@ from typing import Callable
 from lumica.infra.bootstrap import _bootstrap_multi_panel_state
 from lumica.infra.bootstrap import bootstrap_runtime
 from lumica.infra.db import SessionLocal
+from lumica.jobs.assignment import run_user_assignment
+from lumica.jobs.bulk_refresh import run_bulk_refresh
+from lumica.jobs.load_sampler import run_load_sampling
 from lumica.jobs.expire_subscriptions import run_expire_subscriptions
 from lumica.jobs.panel_monitor import run_panel_monitoring
 from lumica.jobs.subscription_reminders import run_subscription_reminders
@@ -102,6 +105,9 @@ def _sync_panels(registry: PanelRegistry) -> None:
 def build_jobs(registry: PanelRegistry) -> list[ScheduledJob]:
     sync_interval = max(30, int(os.getenv("PANEL_SYNC_INTERVAL_SEC", "300")))
     expire_interval = max(60, int(os.getenv("EXPIRE_SUBSCRIPTIONS_INTERVAL_SEC", "3600")))
+    sample_interval = max(30, int(os.getenv("LOAD_SAMPLE_INTERVAL_SEC", "60")))
+    assign_interval = max(60, int(os.getenv("ASSIGNMENT_INTERVAL_SEC", "300")))
+    bulk_interval = max(60, int(os.getenv("BULK_REFRESH_INTERVAL_SEC", "300")))
     reminders_interval = max(300, int(os.getenv("REMINDERS_INTERVAL_SEC", "600")))
     return [
         ScheduledJob("синхронизация панелей", sync_interval, lambda: _sync_panels(registry)),
@@ -109,6 +115,9 @@ def build_jobs(registry: PanelRegistry) -> list[ScheduledJob]:
         ScheduledJob("напоминания об окончании", reminders_interval, run_subscription_reminders),
         ScheduledJob("напоминания об оплате", 30, run_payment_due_reminders),
         ScheduledJob("мониторинг серверов", 60, lambda: run_panel_monitoring(registry)),
+        ScheduledJob("обновление Bulk-подписок", bulk_interval, run_bulk_refresh),
+        ScheduledJob("замеры нагрузки серверов", sample_interval, lambda: run_load_sampling(registry)),
+        ScheduledJob("распределение пользователей", assign_interval, run_user_assignment),
     ]
 
 

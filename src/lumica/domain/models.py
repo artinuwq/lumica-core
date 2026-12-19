@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -574,3 +574,74 @@ class NotificationLog(Base, TimestampMixin):
     __table_args__ = (UniqueConstraint("user_id", "key", name="uq_notification_log_user_key"),)
 
 
+class BulkLink(Base, TimestampMixin):
+    """Секретная ссылка на Bulk-подписку пользователя (токен = credential)."""
+
+    __tablename__ = "bulk_links"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token = Column(String(64), nullable=False, unique=True)
+    revoked_at = Column(DateTime(timezone=True), nullable=True)
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class BulkSourceCache(Base, TimestampMixin):
+    """Последний успешный снимок одной исходной подписки пользователя."""
+
+    __tablename__ = "bulk_source_cache"
+    __table_args__ = (UniqueConstraint("user_id", "source_key", name="uq_bulk_source_user_key"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_key = Column(String(32), nullable=False)
+    server_id = Column(String(36), nullable=True)
+    links = Column(JSON, nullable=False)
+    fetched_at = Column(DateTime(timezone=True), nullable=False)
+    failures = Column(Integer, nullable=False, default=0, server_default="0")
+
+
+class ServerLoadSample(Base):
+    """Точечный замер панели: только реально доступные метрики 3x-ui."""
+
+    __tablename__ = "server_load_samples"
+    __table_args__ = (Index("ix_server_load_samples_panel_time", "panel_id", "sampled_at"),)
+
+    id = Column(Integer, primary_key=True)
+    panel_id = Column(String(36), ForeignKey("panels.id", ondelete="CASCADE"), nullable=False)
+    sampled_at = Column(DateTime(timezone=True), nullable=False)
+    ok = Column(Boolean, nullable=False, default=False)
+    cpu_pct = Column(Float, nullable=True)
+    mem_pct = Column(Float, nullable=True)
+    net_up_bps = Column(Float, nullable=True)
+    net_down_bps = Column(Float, nullable=True)
+    tcp_count = Column(Integer, nullable=True)
+    udp_count = Column(Integer, nullable=True)
+    online_clients = Column(Integer, nullable=True)
+
+
+class UserServerPriority(Base, TimestampMixin):
+    """Персональный порядок серверов пользователя: position 0 = Primary."""
+
+    __tablename__ = "user_server_priority"
+    __table_args__ = (UniqueConstraint("user_id", "panel_id", name="uq_user_server_priority"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    panel_id = Column(String(36), ForeignKey("panels.id", ondelete="CASCADE"), nullable=False)
+    position = Column(Integer, nullable=False)
+    pinned = Column(Boolean, nullable=False, default=False, server_default=text("0"))
+    primary_since = Column(DateTime(timezone=True), nullable=True)
+
+
+class ServerAssignmentEvent(Base, TimestampMixin):
+    """Журнал изменений назначений: кто, куда и почему (assigned/moved/reordered)."""
+
+    __tablename__ = "server_assignment_events"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(16), nullable=False)
+    reason = Column(String(16), nullable=False)
+    from_panel = Column(String(36), nullable=True)
+    to_panel = Column(String(36), nullable=True)

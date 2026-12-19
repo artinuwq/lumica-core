@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from lumica.services.distribution.service import annotate_connections, priority_plan
+
 def register_vpn_routes(app, deps):
     # Transitional dependency injection while handlers are being migrated out
     # of shared app helper closures.
@@ -112,6 +114,12 @@ def register_vpn_routes(app, deps):
                 )
 
             first = connections[0]
+            # Персональный порядок от Lumica (Primary -> резервы). Порядок `connections`
+            # и `selected` (ручной выбор пользователя) не меняются: Incy в Auto идёт по
+            # `priority`, в Manual - по `selected`.
+            plan = priority_plan(db, auth["user_id"])
+            annotate_connections(connections, plan)
+            annotate_connections(servers, plan)
             db.commit()
 
             return jsonify(
@@ -129,6 +137,8 @@ def register_vpn_routes(app, deps):
                     "vless_url": first.get("vless_url"),
                     "servers": servers,
                     "connections": connections,
+                    "plan_version": plan.version,
+                    "server_priority": plan.entries,
                     "total": len(connections),
                 }
             )

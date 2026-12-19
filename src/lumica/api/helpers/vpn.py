@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from lumica.services.bulk import decode_subscription_payload, redact_url
 from lumica.services.subscription_links import build_subscription_urls
 
 def build_vpn_helpers(deps):
@@ -12,28 +13,7 @@ def build_vpn_helpers(deps):
         return "".join(secrets.choice(alphabet) for _ in range(max(8, length)))
 
     def _decode_subscription_payload(raw_text: str) -> str:
-        text = (raw_text or "").strip()
-        if not text:
-            return ""
-        if "://" in text:
-            return text
-
-        compact = "".join(text.split())
-        if not compact:
-            return ""
-        pad = len(compact) % 4
-        if pad:
-            compact += "=" * (4 - pad)
-
-        for decoder in (base64.b64decode, base64.urlsafe_b64decode):
-            try:
-                decoded = decoder(compact.encode("utf-8"))
-            except Exception:
-                continue
-            as_text = decoded.decode("utf-8", errors="ignore").strip()
-            if "://" in as_text:
-                return as_text
-        return text
+        return decode_subscription_payload(raw_text)
 
     def _load_subscription_links(subscription_url: str, *, quiet: bool = False) -> list[str]:
         url = str(subscription_url or "").strip()
@@ -49,7 +29,7 @@ def build_vpn_helpers(deps):
             payload = _decode_subscription_payload(response.text or "")
         except Exception as exc:
             if not quiet:
-                app.logger.warning("subscription fetch failed for %s: %s", url, exc)
+                app.logger.warning("subscription fetch failed for %s: %s", redact_url(url), type(exc).__name__)
             return []
 
         links: list[str] = []
