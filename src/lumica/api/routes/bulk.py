@@ -10,9 +10,10 @@ import time
 
 from flask import Response, jsonify, request
 
-from lumica.domain.models import Panel, User
+from lumica.domain.models import Panel, PanelInbound, Region, User
 from lumica.services.bulk import apply_priority, encode_bulk
 from lumica.services.bulk.links import bulk_urls, public_base_url
+from lumica.services.bulk.naming import clean_display_name, name_entries, public_name_for_inbound
 from lumica.services.bulk.service import (
     find_user_by_token,
     get_bulk_outcome,
@@ -96,7 +97,7 @@ def register_bulk_routes(app, deps):
         elif may_refresh:
             failed_at[user_id] = time.time()
         plan = priority_plan(db, user_id)
-        return apply_priority(outcome.entries, plan.order), plan, outcome
+        return name_entries(db, apply_priority(outcome.entries, plan.order)), plan, outcome
 
     def _serve(token: str, force_xray: bool | None = None):
         started = time.monotonic()
@@ -203,7 +204,7 @@ def register_bulk_routes(app, deps):
             refresh_kwargs["budget"] = BACKGROUND_BUDGET_SECONDS
             result = refresh_user_bulk(db, user_id, **refresh_kwargs)
             plan = priority_plan(db, user_id)
-            entries = apply_priority(result.entries, plan.order)
+            entries = name_entries(db, apply_priority(result.entries, plan.order))
             active = bool(active_subscription(db, user_id))
             names = {p.id: p.name for p in db.query(Panel).all()}
             db.commit()
@@ -298,3 +299,29 @@ def register_bulk_routes(app, deps):
             refresh_panel_sub_settings(db, registry, panel)
             db.commit()
             return jsonify(_sub_settings_payload(panel))
+
+    # --- админка: имя подключения, которое увидит пользователь в мульти-подписке ---
+
+    @app.post("/api/admin/inbounds/<int:panel_inbound_ref_id>/display-name")
+    def admin_inbound_display_name(panel_inbound_ref_id: int):
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        raw = " ".join(str(body.get("display_name") or "").split())
+        if len(raw) > 64:
+            return jsonify({"ok": False, "error": "Имя не длиннее 64 символов"}), 400
+        with session_factory() as db:
+            inbound = db.query(PanelInbound).filter(PanelInbound.id == panel_inbound_ref_id).first()
+            if inbound is None:
+                return jsonify({"ok": False, "error": "Inbound not found"}), 404
+            inbound.display_name = clean_display_name(raw)
+            panel = db.query(Panel).filter(Panel.id == inbound.panel_id).first()
+            region = None
+            if panel is not None:
+                region = db.query(Region).filter(Region.id == panel.region_id).first() if panel.region_id else (
+                    db.query(Region).filter(Region.code == str(panel.region or "").lower()).first() if panel.region else None)
+            public_name = public_name_for_inbound(panel, region, inbound) if panel is not None else ""
+            db.commit()
+            return jsonify({"ok": True, "panel_inbound_ref_id": inbound.id,
+                            "display_name": inbound.display_name, "public_name": public_name})

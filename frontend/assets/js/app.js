@@ -54,6 +54,7 @@ const statusCard = document.getElementById("status-card");
         const adminUserBindingsUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bindings`;
         const adminPanelSubSettingsUrl = (panelId, suffix = "") =>
             `${adminPanelsUrl}/${encodeURIComponent(panelId)}/sub-settings${suffix}`;
+        const adminInboundDisplayNameUrl = (panelInboundId) => `${window.location.origin}/api/admin/inbounds/${panelInboundId}/display-name`;
         const adminUserBulkUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk`;
         const adminUserBulkRotateUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/rotate`;
         const adminUserOverviewUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/overview`;
@@ -300,6 +301,9 @@ const statusCard = document.getElementById("status-card");
         const workInboundDetailMetaEl = document.getElementById("work-inbound-detail-meta");
         const workInboundDetailBadgesEl = document.getElementById("work-inbound-detail-badges");
         const workInboundDetailToggleBtnEl = document.getElementById("work-inbound-detail-toggle-btn");
+        const workInboundDisplayNameEl = document.getElementById("work-inbound-detail-display-name");
+        const workInboundDisplaySaveBtnEl = document.getElementById("work-inbound-detail-display-save-btn");
+        const workInboundDisplayNoteEl = document.getElementById("work-inbound-detail-display-note");
         const workInboundDetailNoteEl = document.getElementById("work-inbound-detail-note");
         const workInboundDetailClientsListEl = document.getElementById("work-inbound-detail-clients-list");
         const workInboundDetailNewClientLabelEl = document.getElementById("work-inbound-detail-new-client-label");
@@ -5110,6 +5114,8 @@ const statusCard = document.getElementById("status-card");
             if (workInboundDetailNewClientLabelEl) {
                 workInboundDetailNewClientLabelEl.value = "";
             }
+            if (workInboundDisplayNameEl) workInboundDisplayNameEl.value = "";
+            if (workInboundDisplayNoteEl) workInboundDisplayNoteEl.textContent = "";
             setInboundDetailAddStatus("");
             renderWorkInboundDetailClients([], "Клиенты еще не загружены.");
         }
@@ -5159,6 +5165,13 @@ const statusCard = document.getElementById("status-card");
             }
             if (workInboundDetailNoteEl) {
                 workInboundDetailNoteEl.textContent = "Управляй видимостью и клиентами этого подключения.";
+            }
+            if (workInboundDisplayNameEl) {
+                workInboundDisplayNameEl.value = String(inbound?.display_name || "");
+            }
+            if (workInboundDisplayNoteEl) {
+                const shown = String(inbound?.public_name || "").trim();
+                workInboundDisplayNoteEl.textContent = shown ? `В подписке: ${shown}` : "";
             }
             setInboundDetailAddStatus("");
         }
@@ -6936,6 +6949,33 @@ const statusCard = document.getElementById("status-card");
         cloudPreviewCloseBtnEl?.addEventListener("click", () => {
             closeCloudPreview();
         });
+        workInboundDisplaySaveBtnEl?.addEventListener("click", async () => {
+            const panelInboundRefId = Number(workState.selectedInboundPanelId || 0);
+            if (!panelInboundRefId) return;
+            workInboundDisplaySaveBtnEl.disabled = true;
+            try {
+                const result = await postJson(adminInboundDisplayNameUrl(panelInboundRefId), {
+                    display_name: String(workInboundDisplayNameEl?.value || "").trim(),
+                });
+                workState.inbounds = workState.inbounds.map((row) =>
+                    String(row?.panel_inbound_ref_id) === String(panelInboundRefId)
+                        ? { ...row, display_name: result?.display_name || null, public_name: result?.public_name || "" }
+                        : row
+                );
+                renderWorkInboundDetail(panelInboundRefId);
+                if (workInboundDisplayNoteEl) {
+                    workInboundDisplayNoteEl.textContent = `Сохранено. В подписке: ${result?.public_name || "—"}`;
+                }
+            } catch (err) {
+                console.error("inbound display name error:", err);
+                if (workInboundDisplayNoteEl) {
+                    workInboundDisplayNoteEl.textContent = err?.message || "Не удалось сохранить имя";
+                }
+            } finally {
+                workInboundDisplaySaveBtnEl.disabled = false;
+            }
+        });
+
         workInboundDetailToggleBtnEl?.addEventListener("click", async () => {
             const panelId = workInboundDetailToggleBtnEl.dataset.panelInboundId;
             const nextVisible = workInboundDetailToggleBtnEl.dataset.nextVisible;

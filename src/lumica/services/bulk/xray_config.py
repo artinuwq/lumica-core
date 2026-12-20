@@ -50,6 +50,16 @@ class XrayBuild:
     warnings: list[str] = field(default_factory=list)
 
 
+AUTO_DESCRIPTION = "Автоматический выбор"
+
+
+def describe_outbound(outbound: dict) -> str:
+    """Короткое описание подключения под именем: «vless xhttp reality»."""
+    stream = outbound.get("streamSettings") or {}
+    parts = [str(outbound.get("protocol") or ""), str(stream.get("network") or ""), str(stream.get("security") or "")]
+    return " ".join(p for p in parts if p and p != "none")
+
+
 def _inbounds(s: XraySettings) -> list[dict]:
     sniff = {"enabled": True, "destOverride": ["http", "tls"]}
     return [
@@ -136,7 +146,7 @@ def build_xray_subscription(
         "rules": [{"type": "field", "inboundTag": ["socks-in", "http-in"], "balancerTag": "lumica-auto"}],
         "balancers": [balancer],
     }
-    auto = _base(s.auto_name, "Автовыбор сервера по приоритету Lumica", outbounds, routing, s)
+    auto = _base(s.auto_name, AUTO_DESCRIPTION, outbounds, routing, s)
     auto["burstObservatory"] = {
         "subjectSelector": ["srv-"],
         "pingConfig": {"destination": s.probe_url, "interval": s.interval,
@@ -151,5 +161,5 @@ def build_xray_subscription(
             "domainStrategy": "IPIfNonMatch",
             "rules": [{"type": "field", "inboundTag": ["socks-in", "http-in"], "outboundTag": "proxy"}],
         }
-        result.configs.append(_base(name, name, [outbound], routing, s))
+        result.configs.append(_base(name, describe_outbound(outbound), [outbound], routing, s))
     return result

@@ -342,6 +342,8 @@ class PanelInbound(Base, TimestampMixin):
     protocol = Column(String(32), nullable=True)
     port = Column(Integer, nullable=True)
     remark = Column(String, nullable=True)
+    # Дружелюбное имя подключения для пользователей (в мульти-подписке): «Wi-Fi», «Мобильная сеть»
+    display_name = Column(String(64), nullable=True)
     listen = Column(String, nullable=True)
     enabled = Column(Integer, nullable=False, default=1, server_default="1")
     show_in_app = Column(Integer, nullable=False, default=1, server_default="1")

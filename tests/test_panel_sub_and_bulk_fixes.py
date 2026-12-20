@@ -286,7 +286,8 @@ def test_xray_format_falls_back_to_links_when_nothing_converts(factory):
     c = _app(factory, _fetch_from(["trojan://pw@t.example.com:443#t"]))
     r = c.get(f"/BulkSub/{token}?format=xray")
     assert r.status_code == 200 and r.mimetype == "text/plain"
-    assert parse_subscription_payload(r.get_data(as_text=True)) == ["trojan://pw@t.example.com:443#t"]
+    links = parse_subscription_payload(r.get_data(as_text=True))
+    assert len(links) == 1 and links[0].startswith("trojan://pw@t.example.com:443#")   # имя у ссылки уже дружелюбное
 
 
 def test_unreachable_sources_give_503_not_an_empty_file(factory):

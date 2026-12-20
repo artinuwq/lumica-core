@@ -123,6 +123,9 @@ def register_admin_routes(app, deps):
         if err:
             return err
 
+        from lumica.domain.models import Region
+        from lumica.services.bulk.naming import public_name_for_inbound
+
         with SessionLocal() as db:
             rows = (
                 db.query(PanelInbound, Panel)
@@ -130,6 +133,12 @@ def register_admin_routes(app, deps):
                 .order_by(Panel.name.asc(), PanelInbound.id.asc())
                 .all()
             )
+            regions = {r.id: r for r in db.query(Region).all()}
+            regions_by_code = {r.code.lower(): r for r in regions.values()}
+
+            def _region_for(panel):
+                return regions.get(panel.region_id) or regions_by_code.get(str(panel.region or "").lower())
+
             inbounds: list[dict] = []
             for inbound, panel in rows:
                 panel_inbound_id = None
@@ -149,6 +158,8 @@ def register_admin_routes(app, deps):
                         "protocol": inbound.protocol,
                         "port": inbound.port,
                         "remark": inbound.remark,
+                        "display_name": inbound.display_name,
+                        "public_name": public_name_for_inbound(panel, _region_for(panel), inbound),
                         "listen": inbound.listen,
                         "enable": bool(inbound.enabled),
                         "show_in_app": bool(inbound.show_in_app),
