@@ -63,12 +63,13 @@ def test_jobs_run_only_when_due_and_status_is_reported():
     assert status["b"]["failing"] is True and status["b"]["consecutive_failures"] == 2
 
 
-def test_default_job_table_covers_all_eight_background_tasks(monkeypatch):
+def test_default_job_table_covers_all_nine_background_tasks(monkeypatch):
     monkeypatch.setenv("REMINDERS_INTERVAL_SEC", "600")
     jobs = scheduler.build_jobs(object())
     assert [j.name for j in jobs] == [
         "синхронизация панелей", "истечение подписок", "напоминания об окончании",
-        "напоминания об оплате", "мониторинг серверов", "обновление Bulk-подписок",
-        "замеры нагрузки серверов", "распределение пользователей",
+        "напоминания об оплате", "мониторинг серверов",
+        "настройки подписок панелей",  # раньше Bulk: первое обновление Bulk уже знает настоящие адреса
+        "обновление Bulk-подписок", "замеры нагрузки серверов", "распределение пользователей",
     ]
     assert all(callable(j.func) and j.interval > 0 for j in jobs)

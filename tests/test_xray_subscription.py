@@ -207,23 +207,23 @@ def _client(factory, fetch, active=True):
 def test_xray_endpoints_serve_json_array_with_auto_first(factory):
     token, fetch = _seed(factory)
     c = _client(factory, fetch)
-    for url in (f"/sub/bulk/{token}/xray", f"/sub/bulk/{token}?format=xray-json"):
+    for url in (f"/sub/bulk/{token}/xray", f"/BulkSub/{token}?format=xray", f"/BulkSub/{token}?format=xray-json"):
         r = c.get(url)
         data = r.get_json()
         assert r.status_code == 200 and r.mimetype == "application/json" and r.headers["X-Lumica-Plan-Version"]
         assert data[0]["remarks"] == "Lumica Auto" and len(data) == 3
         assert data[1]["outbounds"][0]["settings"]["vnext"][0]["address"] == "b.example.com"
-    classic = c.get(f"/sub/bulk/{token}")
-    assert classic.mimetype == "text/plain"   # формат по умолчанию не изменился
+    classic = c.get(f"/BulkSub/{token}")
+    assert classic.mimetype == "text/plain"   # формат по умолчанию - обычный список
 
 
 def test_xray_endpoint_hides_unknown_and_inactive(factory):
     token, fetch = _seed(factory)
-    assert _client(factory, fetch).get("/sub/bulk/nope/xray").status_code == 404
-    assert _client(factory, fetch, active=False).get(f"/sub/bulk/{token}/xray").status_code == 404
+    assert _client(factory, fetch).get("/BulkSub/nope?format=xray").status_code == 404
+    assert _client(factory, fetch, active=False).get(f"/BulkSub/{token}?format=xray").status_code == 404
 
 
 def test_info_exposes_xray_url(factory):
     token, fetch = _seed(factory)
     info = _client(factory, fetch).get("/api/vpn/bulk").get_json()
-    assert info["xray_url"].endswith(f"/sub/bulk/{token}/xray")
+    assert info["url"].endswith(f"/BulkSub/{token}") and info["xray_url"].endswith(f"/BulkSub/{token}?format=xray")

@@ -21,7 +21,7 @@ from lumica.services.bulk.links import bulk_urls, public_base_url
 from lumica.services.bulk.service import find_user_by_token, rotate_token
 
 ROOT = Path(__file__).resolve().parents[1]
-URL_RE = re.compile(r"https://[^\s<]+/sub/bulk/([A-Za-z0-9]{10})(/xray)?")
+URL_RE = re.compile(r"https://[^\s<]+/BulkSub/([A-Za-z0-9]{12})(\?format=xray)?")
 
 
 @pytest.fixture(autouse=True)
@@ -63,12 +63,13 @@ def test_public_base_url_priority(monkeypatch):
     assert public_base_url("https://req.example") == "https://pub.example"
     monkeypatch.setenv("PUBLIC_BASE_URL", "https://example.com")   # заглушка игнорируется
     assert public_base_url("") == "https://app.example"
-    assert bulk_urls("abc", "https://x.example/") == ("https://x.example/sub/bulk/abc", "https://x.example/sub/bulk/abc/xray")
+    assert bulk_urls("abc", "https://x.example/") == (
+        "https://x.example/BulkSub/abc", "https://x.example/BulkSub/abc?format=xray")
 
 
 # --- бот -------------------------------------------------------------------------------------------
 
-def test_user_gets_multi_subscription_message_with_both_links(factory, monkeypatch):
+def test_user_gets_one_multi_subscription_link_without_xray_suffix(factory, monkeypatch):
     monkeypatch.setenv("WEBAPP_URL", "https://lumica.test/")
     with factory() as db:
         user = _client(db)
@@ -77,8 +78,9 @@ def test_user_gets_multi_subscription_message_with_both_links(factory, monkeypat
         multi = _multi(texts)
         assert len(multi) == 1 and texts[-1] == multi[0]          # после обычных ссылок
         found = URL_RE.findall(multi[0])
-        assert len(found) == 2 and found[0][1] == "" and found[1][1] == "/xray" and found[0][0] == found[1][0]
-        assert "<code>https://lumica.test/sub/bulk/" in multi[0]
+        assert len(found) == 1 and found[0][1] == ""                # одна ссылка, без /xray и ?format=
+        assert "xray" not in multi[0].lower().split("<code>")[1]
+        assert "<code>https://lumica.test/BulkSub/" in multi[0]
         assert find_user_by_token(db, found[0][0]) == user.id      # токен сохранён и открывает именно этого клиента
 
 
@@ -196,11 +198,11 @@ SCRIPT = textwrap.dedent(
     out["missing"] = get("admintok", "/api/admin/users/9999/bulk").status_code
     out["user_rotate_forbidden"] = get("usertok", f"/api/admin/users/{cid}/bulk/rotate", "post").status_code
     token = j["url"].rsplit("/", 1)[1]
-    out["public_before"] = app.test_client().get(f"/sub/bulk/{token}").status_code
+    out["public_before"] = app.test_client().get(f"/BulkSub/{token}").status_code
     rot = get("admintok", f"/api/admin/users/{cid}/bulk/rotate", "post")
     out["rotate_status"] = rot.status_code; out["new_url"] = rot.get_json()["url"]
-    out["public_old_after"] = app.test_client().get(f"/sub/bulk/{token}").status_code
-    out["public_new_after"] = app.test_client().get("/sub/bulk/" + out["new_url"].rsplit("/", 1)[1]).status_code
+    out["public_old_after"] = app.test_client().get(f"/BulkSub/{token}").status_code
+    out["public_new_after"] = app.test_client().get("/BulkSub/" + out["new_url"].rsplit("/", 1)[1]).status_code
     print(json.dumps(out))
     """
 )
@@ -211,8 +213,8 @@ def test_admin_endpoints_on_real_app():
     assert proc.returncode == 0, proc.stderr[-2000:]
     out = json.loads(proc.stdout.strip().splitlines()[-1])
     assert out["admin_status"] == 200 and out["active"] is True
-    assert re.fullmatch(r"https://lumica\.test/sub/bulk/[A-Za-z0-9]{10}", out["url"])
-    assert out["xray_url"] == out["url"] + "/xray"
+    assert re.fullmatch(r"https://lumica\.test/BulkSub/[A-Za-z0-9]{12}", out["url"])
+    assert out["xray_url"] == out["url"] + "?format=xray"
     assert out["roles"] == [["p2", "primary"], ["p2", "primary"], ["p1", "fallback"]]
     assert out["skipped"] == ["trojan: unsupported protocol"] and out["leak"] is False
     assert out["same_again"] is True

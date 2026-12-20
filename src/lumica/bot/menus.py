@@ -19,6 +19,7 @@ from lumica.infra.db import SessionLocal
 from lumica.services import groups as group_service
 from lumica.services import subscription_links as subscription_links_module
 from lumica.services.bulk.links import bulk_urls, public_base_url
+from lumica.services.panel_sub import sub_prefixes, subscription_url
 from lumica.services.bulk.service import get_or_create_token, has_active_subscription, has_bulk_sources
 from lumica.services.panel_labels import server_code
 from lumica.services.roles import is_authorized, load_role_bindings, role_allows
@@ -281,13 +282,20 @@ def account_links(db, accounts: list[VpnAccount]) -> list[tuple[str | None, str]
         meta = account.meta_json if isinstance(account.meta_json, dict) else {}
         panel = db.query(Panel).filter(Panel.id == meta.get("panel_id")).first() if meta.get("panel_id") else None
         extra_roots = [root] if panel and (root := subscription_links_module.panel_root(panel.base_url)) else []
+        prefixes = sub_prefixes(panel) if panel else None
         candidates = subscription_links_module.build_subscription_urls(
-            meta.get("sub_id"), meta.get("sub_url"), extra_roots=extra_roots
+            meta.get("sub_id"), meta.get("sub_url"), extra_roots=extra_roots,
+            prefixes=[prefixes.classic] if prefixes and prefixes.classic else [],
         )
         url = subscription_links_module.pick_subscription_url(candidates)
         if url and url not in seen:
             seen.add(url)
             links.append((server_code(panel), url))
+        # JSON-подписка, если она включена в панели: отдельной строкой под обычной ссылкой
+        json_url = subscription_url(prefixes.json if prefixes else None, meta.get("sub_id"))
+        if json_url and json_url not in seen:
+            seen.add(json_url)
+            links.append((f"{server_code(panel)} (JSON)" if server_code(panel) else "JSON", json_url))
     return links
 
 
@@ -330,7 +338,7 @@ def format_subscription_message(
     return "\n".join(lines)
 
 
-def format_multi_subscription_message(url: str, xray_url: str, *, owner_name: str | None = None) -> str:
+def format_multi_subscription_message(url: str, *, owner_name: str | None = None) -> str:
     """HTML-текст «Мульти-подписки»: все серверы клиента в одной ссылке."""
     lines = ["🔗 Мульти-подписка участника группы" if owner_name else "🔗 Мульти-подписка"]
     if owner_name:
@@ -338,11 +346,8 @@ def format_multi_subscription_message(url: str, xray_url: str, *, owner_name: st
     lines += [
         "Все серверы в одной ссылке. Основной и запасные серверы выбирает Lumica.",
         "",
-        "Обычная ссылка (Happ, v2rayNG и другие приложения):",
+        "Ссылка:",
         f"<blockquote><code>{html.escape(url)}</code></blockquote>",
-        "",
-        "С автовыбором сервера (Incy и другие приложения на ядре Xray):",
-        f"<blockquote><code>{html.escape(xray_url)}</code></blockquote>",
     ]
     return "\n".join(lines)
 
@@ -355,8 +360,8 @@ def multi_subscription_message(db, user: User, *, owner_name: str | None = None)
     base = public_base_url(webapp_url())
     if not base:
         return None
-    url, xray_url = bulk_urls(get_or_create_token(db, user.id), base)
-    return format_multi_subscription_message(url, xray_url, owner_name=owner_name)
+    url, _forced_xray = bulk_urls(get_or_create_token(db, user.id), base)
+    return format_multi_subscription_message(url, owner_name=owner_name)
 
 
 def _display_name(user: User) -> str:

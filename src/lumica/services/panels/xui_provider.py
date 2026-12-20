@@ -90,6 +90,9 @@ class XuiProvider(PanelProvider):
             "inbounds_count": len(inbounds),
         }
 
+    def sub_settings(self, panel: Panel, auth: dict) -> dict[str, Any]:
+        return self._client(panel, auth).get_sub_settings()
+
     def monitoring_snapshot(self, panel: Panel, auth: dict) -> dict[str, Any]:
         client = self._client(panel, auth)
         try:

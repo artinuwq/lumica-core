@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from lumica.services.distribution.service import annotate_connections, priority_plan
+from lumica.services.panel_sub import sub_prefixes_for_meta
 
 def register_vpn_routes(app, deps):
     # Transitional dependency injection while handlers are being migrated out
@@ -33,7 +34,10 @@ def register_vpn_routes(app, deps):
                 port = int(inbound.port)
                 meta = account.meta_json if isinstance(account.meta_json, dict) else {}
                 subscription_url = meta.get("sub_url")
-                subscription_urls = _build_subscription_urls(meta.get("sub_id"), subscription_url)
+                known = sub_prefixes_for_meta(db, meta).classic
+                subscription_urls = _build_subscription_urls(
+                    meta.get("sub_id"), subscription_url, prefixes=[known] if known else []
+                )
                 panel_host = item.get("panel_host") or _panel_public_host(item.get("panel_base_url"))
                 preferred_host = _extract_host_from_url(meta.get("vless_url")) or panel_host or default_host
 

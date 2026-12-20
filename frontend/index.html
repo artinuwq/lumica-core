@@ -669,6 +669,18 @@
                                 <button id="work-panel-detail-inbounds-btn" type="button" class="work-btn work-btn-center">Подключения</button>
                                 <button id="work-panel-detail-clients-btn" type="button" class="work-btn work-btn-center">Клиенты</button>
                             </div>
+                            <div class="form-card" id="work-panel-sub-card">
+                                <div class="form-card-title">Адрес подписки</div>
+                                <div class="work-note">Подписка живёт на своём порту и по своему пути из настроек 3x-ui (например, https://host:2096/путь/). Если автоопределение не сработало, задай адрес вручную: без id клиента, он дописывается сам.</div>
+                                <input id="work-panel-sub-classic" type="url" placeholder="Обычная: https://host:2096/путь/">
+                                <input id="work-panel-sub-json" type="url" placeholder="JSON (если включена в панели): https://host:2096/json-путь/">
+                                <div class="work-bind-actions work-bind-actions-row">
+                                    <button id="work-panel-sub-refresh-btn" type="button" class="work-btn work-btn-center">Определить из панели</button>
+                                    <button id="work-panel-sub-save-btn" type="button" class="work-btn work-btn-center">Сохранить вручную</button>
+                                </div>
+                                <button id="work-panel-sub-reset-btn" type="button" class="work-btn work-btn-ghost">Сбросить ручной адрес</button>
+                                <div id="work-panel-sub-status" class="work-note work-bulk-status hidden"></div>
+                            </div>
                             <div id="work-panel-detail-status" class="work-note hidden"></div>
                             <div class="work-actions">
                                 <button id="work-panel-detail-delete-btn" type="button" class="work-action-link work-action-link-danger">
@@ -752,7 +764,7 @@
                                 <div class="work-note">Все серверы клиента в одной ссылке. Основной и запасные серверы выбирает Lumica.</div>
                                 <div class="work-bind-actions work-bind-actions-auto">
                                     <button id="work-bulk-copy-btn" type="button" class="work-btn work-btn-center">Копировать ссылку</button>
-                                    <button id="work-bulk-xray-btn" type="button" class="work-btn work-btn-center">Копировать (автовыбор)</button>
+                                    <button id="work-bulk-xray-btn" type="button" class="work-btn work-btn-center">Копировать для Xray-клиента</button>
                                 </div>
                                 <button id="work-bulk-rotate-btn" type="button" class="work-btn work-btn-ghost">Перевыпустить ссылку</button>
                                 <div id="work-bulk-status" class="work-note work-bulk-status hidden"></div>

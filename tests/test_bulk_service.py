@@ -142,7 +142,7 @@ def test_token_lifecycle(factory):
     with factory() as db:
         _user(db, 1, [("p1", "subA")])
         t1 = get_or_create_token(db, 1)
-        assert get_or_create_token(db, 1) == t1 and len(t1) == 10 and set(t1) <= set(TOKEN_ALPHABET)
+        assert get_or_create_token(db, 1) == t1 and len(t1) == 12 and set(t1) <= set(TOKEN_ALPHABET)
         assert find_user_by_token(db, t1) == 1
         t2 = rotate_token(db, 1)
         assert t2 != t1 and find_user_by_token(db, t1) is None and find_user_by_token(db, t2) == 1
@@ -167,7 +167,7 @@ def test_public_endpoint_serves_classic_base64_with_headers(factory):
         token = get_or_create_token(db, 1)
         db.commit()
     client = _app(factory, fetch=FakeNet({"subA": [link(UA, "a.example.com")], "subB": [link(UB, "b.example.com")]}))
-    r = client.get(f"/sub/bulk/{token}")
+    r = client.get(f"/BulkSub/{token}")
     assert r.status_code == 200 and r.mimetype == "text/plain"
     assert r.headers["profile-update-interval"] == "6" and r.headers["Cache-Control"] == "no-store"
     assert [l.split("@")[1].split(":")[0] for l in parse_subscription_payload(r.get_data(as_text=True))] == [
@@ -180,12 +180,12 @@ def test_public_endpoint_hides_unknown_revoked_and_inactive(factory):
         token = get_or_create_token(db, 1)
         db.commit()
     net = FakeNet({"subA": [link(UA, "a.example.com")]})
-    assert _app(factory, fetch=net).get("/sub/bulk/unknown").status_code == 404
-    assert _app(factory, active=False, fetch=net).get(f"/sub/bulk/{token}").status_code == 404
+    assert _app(factory, fetch=net).get("/BulkSub/unknown").status_code == 404
+    assert _app(factory, active=False, fetch=net).get(f"/BulkSub/{token}").status_code == 404
     with factory() as db:
         rotate_token(db, 1)
         db.commit()
-    assert _app(factory, fetch=net).get(f"/sub/bulk/{token}").status_code == 404
+    assert _app(factory, fetch=net).get(f"/BulkSub/{token}").status_code == 404
 
 
 def test_served_from_cache_without_network(factory):
@@ -195,7 +195,7 @@ def test_served_from_cache_without_network(factory):
         token = get_or_create_token(db, 1)
         db.commit()
     net = FakeNet({"subA": None})
-    r = _app(factory, fetch=net).get(f"/sub/bulk/{token}")
+    r = _app(factory, fetch=net).get(f"/BulkSub/{token}")
     assert r.status_code == 200 and net.calls == 0 and r.get_data(as_text=True)
 
 

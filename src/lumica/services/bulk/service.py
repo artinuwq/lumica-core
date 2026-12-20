@@ -20,15 +20,17 @@ from lumica.services.bulk.builder import (
 )
 from lumica.services.bulk.normalize import parse_subscription_payload
 from lumica.services.bulk.redact import redact_url
+from lumica.services.panel_sub import sub_prefixes
 from lumica.services.subscription_links import build_subscription_urls, panel_root
 
 logger = logging.getLogger(__name__)
 
 FETCH_TIMEOUT_SECONDS = 8
+MAX_SOURCE_ATTEMPTS = 4   # адресов-кандидатов на источник за один проход (иначе долгие таймауты)
 
-# 10 символов без похожих (0 O o 1 l I): 56^10 ~ 2^58 вариантов.
+# 12 символов без похожих (0 O o 1 l I): 56^12 ~ 2^70 вариантов.
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-TOKEN_LENGTH = 10
+TOKEN_LENGTH = 12
 
 
 def fetch_subscription_links(url: str, *, timeout: float = FETCH_TIMEOUT_SECONDS) -> list[str] | None:
@@ -74,18 +76,30 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links) -> list[So
             continue
         seen.add(key)
         extra_roots: list[str] = []
+        prefixes: list[str] = []
         if panel_id:
             panel = db.query(Panel).filter(Panel.id == panel_id).first()
             root = panel_root(panel.base_url) if panel else None
             if root:
                 extra_roots.append(root)
+            if panel is not None and sub_prefixes(panel).classic:
+                prefixes.append(sub_prefixes(panel).classic)
         links: list[str] | None = None
-        for url in build_subscription_urls(sub_id, meta.get("sub_url"), extra_roots=extra_roots):
+        candidates = build_subscription_urls(sub_id, meta.get("sub_url"), extra_roots=extra_roots, prefixes=prefixes)
+        tried = candidates[:MAX_SOURCE_ATTEMPTS]
+        used = None
+        for url in tried:
             got = fetch(url)
             if got:
-                links = got
+                links, used = got, url
                 break
-        sources.append(SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links)))
+        if links:
+            note = f"получено {len(links)} ссылок: {redact_url(used)}"
+        elif tried:
+            note = f"нет ответа (проверено адресов: {len(tried)}): {', '.join(redact_url(u) for u in tried)}"
+        else:
+            note = "адрес подписки неизвестен (нет sub_id или настроек подписки панели)"
+        sources.append(SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note))
     return sources
 
 
@@ -145,10 +159,12 @@ def load_cached_entries(db, user_id: int) -> list[BulkEntry]:
     return entries
 
 
-def get_bulk_entries(db, user_id: int, *, fetch=fetch_subscription_links) -> list[BulkEntry]:
+def get_bulk_entries(
+    db, user_id: int, *, fetch=fetch_subscription_links, refresh_if_empty: bool = True
+) -> list[BulkEntry]:
     """Из кэша; при пустом кэше (первый запрос) один раз обновляет синхронно."""
     entries = load_cached_entries(db, user_id)
-    if entries:
+    if entries or not refresh_if_empty:
         return entries
     return refresh_user_bulk(db, user_id, fetch=fetch).entries
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 
+ROUTE = "BulkSub"
+
 
 def public_base_url(fallback: str = "") -> str:
     """База публичных ссылок: PUBLIC_BASE_URL, затем WEBAPP_URL (кроме заглушки example.com),
@@ -16,6 +18,9 @@ def public_base_url(fallback: str = "") -> str:
 
 
 def bulk_urls(token: str, base: str) -> tuple[str, str]:
-    """(обычная ссылка со списком URI, ссылка с полными конфигами Xray и автовыбором)."""
-    url = f"{base.rstrip('/')}/sub/bulk/{token}"
-    return url, f"{url}/xray"
+    """(основная ссылка, она же с принудительным форматом Xray).
+
+    Основная ссылка одна на все приложения: формат выбирается по приложению, а для
+    приложения, которое не определилось само, администратор может добавить ?format=xray."""
+    url = f"{base.rstrip('/')}/{ROUTE}/{token}"
+    return url, f"{url}?format=xray"

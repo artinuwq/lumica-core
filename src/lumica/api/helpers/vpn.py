@@ -252,8 +252,10 @@ def build_vpn_helpers(deps):
         base = value.split("#", 1)[0]
         return f"{base}#{quote(display_name, safe='')}"
 
-    def _build_subscription_urls(sub_id: str | None, explicit_url: str | None = None) -> list[str]:
-        return build_subscription_urls(sub_id, explicit_url, warn=app.logger.warning)
+    def _build_subscription_urls(
+        sub_id: str | None, explicit_url: str | None = None, prefixes: list[str] | tuple[str, ...] = ()
+    ) -> list[str]:
+        return build_subscription_urls(sub_id, explicit_url, prefixes=prefixes, warn=app.logger.warning)
 
     def _normalize_account_protocol(raw_protocol: str | None) -> str:
         value = (raw_protocol or "").strip().lower()

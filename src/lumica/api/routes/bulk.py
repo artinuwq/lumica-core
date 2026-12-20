@@ -1,25 +1,64 @@
-"""Bulk-подписка: токен-ссылка для клиентов (Incy/Happ) и управление из mini app."""
+"""Bulk-подписка: ссылка /BulkSub/<токен> для клиентов (Incy/Happ и др.), админка и mini app."""
 
 from __future__ import annotations
 
 import json
+import logging
 import os
+import threading
+import time
 
 from flask import Response, jsonify, request
-from lumica.domain.models import User
-from lumica.services.bulk.links import bulk_urls, public_base_url
 
+from lumica.domain.models import Panel, User
 from lumica.services.bulk import apply_priority, encode_bulk
-from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription
-from lumica.services.distribution.service import annotate_connections, priority_plan
+from lumica.services.bulk.links import bulk_urls, public_base_url
 from lumica.services.bulk.service import (
     find_user_by_token,
     get_bulk_entries,
     get_or_create_token,
+    has_bulk_sources,
+    refresh_user_bulk,
     rotate_token,
 )
+from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription
+from lumica.services.distribution.service import annotate_connections, priority_plan
+from lumica.services.panel_sub import (
+    refresh_panel_sub_settings,
+    set_manual_sub_settings,
+    sub_prefixes,
+)
+
+logger = logging.getLogger(__name__)
 
 UPDATE_INTERVAL_HOURS = os.getenv("BULK_PROFILE_UPDATE_HOURS", "6").strip() or "6"
+RETRY_AFTER_SECONDS = 60
+XRAY_FORMATS = {"xray", "xray-json", "json"}
+CLASSIC_FORMATS = {"classic", "links", "plain", "base64"}
+_seen_agents: set[str] = set()
+_seen_lock = threading.Lock()
+
+
+def _xray_agent_markers() -> list[str]:
+    raw = os.getenv("BULK_XRAY_USER_AGENTS", "incy")
+    return [item.strip().lower() for item in raw.split(",") if item.strip()]
+
+
+def _wants_xray() -> bool:
+    """Один адрес для всех приложений: формат Xray - для приложений из BULK_XRAY_USER_AGENTS
+    (по умолчанию Incy) или при ?format=xray; всем остальным - обычный список ссылок."""
+    fmt = (request.args.get("format") or "").strip().lower()
+    if fmt in XRAY_FORMATS:
+        return True
+    if fmt in CLASSIC_FORMATS:
+        return False
+    agent = (request.headers.get("User-Agent") or "").strip()
+    with _seen_lock:   # чтобы по логу подобрать BULK_XRAY_USER_AGENTS под реальные приложения
+        if agent and agent[:120] not in _seen_agents and len(_seen_agents) < 50:
+            _seen_agents.add(agent[:120])
+            logger.info("bulk: User-Agent приложения: %r", agent[:120])
+    low = agent.lower()
+    return any(marker in low for marker in _xray_agent_markers())
 
 
 def register_bulk_routes(app, deps):
@@ -27,6 +66,8 @@ def register_bulk_routes(app, deps):
     auth_context = deps["_auth_context"]
     active_subscription = deps["_active_subscription"]
     fetch = deps.get("bulk_fetch")  # переопределяется в тестах
+    registry = deps.get("panel_registry")
+    failed_at: dict[int, float] = {}  # пользователь -> когда последний раз не удалось собрать Bulk
 
     def _urls(token: str) -> tuple[str, str]:
         return bulk_urls(token, public_base_url(request.host_url))
@@ -41,39 +82,64 @@ def register_bulk_routes(app, deps):
         return servers
 
     def _entries(db, user_id):
-        """Записи Bulk в порядке персонального плана (Primary первым) и сам план."""
-        entries = get_bulk_entries(db, user_id, **({"fetch": fetch} if fetch else {}))
+        """Записи Bulk в порядке персонального плана (Primary первым) и сам план.
+        Если собрать нечего, повторную сетевую попытку делаем не чаще раза в минуту."""
+        may_refresh = time.time() - failed_at.get(user_id, 0.0) >= RETRY_AFTER_SECONDS
+        kwargs = {"refresh_if_empty": may_refresh}
+        if fetch:
+            kwargs["fetch"] = fetch
+        entries = get_bulk_entries(db, user_id, **kwargs)
+        if entries:
+            failed_at.pop(user_id, None)
+        elif may_refresh:
+            failed_at[user_id] = time.time()
         plan = priority_plan(db, user_id)
         return apply_priority(entries, plan.order), plan
 
-    def _serve(token: str, as_xray: bool):
+    def _serve(token: str, force_xray: bool | None = None):
         with session_factory() as db:
             user_id = find_user_by_token(db, token)
             if user_id is None or not active_subscription(db, user_id):
                 return Response("Not found", status=404, mimetype="text/plain")
             entries, plan = _entries(db, user_id)
+            has_sources = has_bulk_sources(db, user_id) if not entries else True
             db.commit()
+        if not entries:
+            # Пустой 200 приложение воспримет как «в подписке нет серверов» и сотрёт список.
+            if not has_sources:
+                return Response("Not found", status=404, mimetype="text/plain")
+            logger.warning("bulk: для пользователя %s нет доступных серверов (источники не отвечают)", user_id)
+            response = Response("Subscription temporarily unavailable", status=503, mimetype="text/plain")
+            response.headers["Retry-After"] = str(RETRY_AFTER_SECONDS)
+            return response
+        as_xray = _wants_xray() if force_xray is None else force_xray
+        response = None
         if as_xray:
             build = build_xray_subscription(entries, plan.order, XraySettings.from_env())
-            response = Response(json.dumps(build.configs, ensure_ascii=False), mimetype="application/json")
-        else:
+            if build.configs:
+                response = Response(json.dumps(build.configs, ensure_ascii=False), mimetype="application/json")
+            # ни один сервер не конвертируется в конфиг Xray - отдаём обычный список, а не пустоту
+        if response is None:
             response = Response(encode_bulk(entries), mimetype="text/plain")
-        if plan.version:
-            response.headers["X-Lumica-Plan-Version"] = plan.version
         response.headers["Cache-Control"] = "no-store"
         response.headers["profile-update-interval"] = UPDATE_INTERVAL_HOURS
         response.headers["profile-title"] = "Lumica"
+        if plan.version:
+            response.headers["X-Lumica-Plan-Version"] = plan.version
         return response
 
-    @app.get("/sub/bulk/<token>")
+    @app.get("/BulkSub/<token>")
     def bulk_subscription(token: str):
-        # Классический список ссылок; ?format=xray-json - полные конфиги Xray (Incy/Happ).
-        fmt = (request.args.get("format") or "").strip().lower()
-        return _serve(token, as_xray=fmt in {"xray", "xray-json", "json"})
+        return _serve(token)
+
+    # Прежние ссылки (/sub/bulk/<токен>[/xray]) продолжают работать у тех, кто их уже получил.
+    @app.get("/sub/bulk/<token>")
+    def bulk_subscription_legacy(token: str):
+        return _serve(token)
 
     @app.get("/sub/bulk/<token>/xray")
-    def bulk_subscription_xray(token: str):
-        return _serve(token, as_xray=True)
+    def bulk_subscription_legacy_xray(token: str):
+        return _serve(token, force_xray=True)
 
     @app.get("/api/vpn/bulk")
     def bulk_info():
@@ -87,7 +153,6 @@ def register_bulk_routes(app, deps):
             entries, plan = _entries(db, auth["user_id"])
             db.commit()
         url, xray_url = _urls(token)
-        servers = _servers(entries, plan)
         return jsonify(
             {
                 "ok": True,
@@ -96,7 +161,7 @@ def register_bulk_routes(app, deps):
                 "plan_version": plan.version,
                 "count": len(entries),
                 "stale_count": sum(1 for e in entries if e.stale),
-                "servers": servers,
+                "servers": _servers(entries, plan),
             }
         )
 
@@ -124,11 +189,22 @@ def register_bulk_routes(app, deps):
             if db.query(User.id).filter(User.id == user_id).first() is None:
                 return jsonify({"ok": False, "error": "User not found"}), 404
             token = get_or_create_token(db, user_id)
-            entries, plan = _entries(db, user_id)
+            # Админ видит живое состояние: обновляем источники прямо сейчас и показываем, что с каждым.
+            refresh_kwargs = {"fetch": fetch} if fetch else {}
+            result = refresh_user_bulk(db, user_id, **refresh_kwargs)
+            plan = priority_plan(db, user_id)
+            entries = apply_priority(result.entries, plan.order)
             active = bool(active_subscription(db, user_id))
+            names = {p.id: p.name for p in db.query(Panel).all()}
             db.commit()
+        failed_at.pop(user_id, None)
         url, xray_url = _urls(token)
         skipped = build_xray_subscription(entries, plan.order, XraySettings.from_env()).skipped
+        sources = [
+            {"server_id": st["server_id"], "server": names.get(st["server_id"]) or st["server_id"],
+             "state": st["state"], "note": st["note"]}
+            for st in result.status.values()
+        ]
         return jsonify(
             {
                 "ok": True,
@@ -139,6 +215,7 @@ def register_bulk_routes(app, deps):
                 "count": len(entries),
                 "stale_count": sum(1 for e in entries if e.stale),
                 "servers": _servers(entries, plan),
+                "sources": sources,
                 "xray_skipped": skipped,
             }
         )
@@ -155,3 +232,59 @@ def register_bulk_routes(app, deps):
             db.commit()
         url, xray_url = _urls(token)
         return jsonify({"ok": True, "url": url, "xray_url": xray_url})
+
+    # --- админка: адрес подписки панели (порт и путь из настроек 3x-ui либо вручную) ---
+
+    def _sub_settings_payload(panel) -> dict:
+        data = panel.sub_settings if isinstance(panel.sub_settings, dict) else {}
+        pref = sub_prefixes(panel)
+        return {
+            "ok": True, "panel_id": panel.id, "classic": pref.classic, "json": pref.json,
+            "manual": bool(data.get("manual")), "checked_at": data.get("checked_at"), "error": data.get("error"),
+        }
+
+    @app.get("/api/admin/panels/<panel_id>/sub-settings")
+    def admin_panel_sub_settings(panel_id: str):
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        with session_factory() as db:
+            panel = db.query(Panel).filter(Panel.id == panel_id).first()
+            if panel is None:
+                return jsonify({"ok": False, "error": "Panel not found"}), 404
+            return jsonify(_sub_settings_payload(panel))
+
+    @app.post("/api/admin/panels/<panel_id>/sub-settings")
+    def admin_panel_sub_settings_set(panel_id: str):
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        body = request.get_json(silent=True) or {}
+        classic, js = str(body.get("classic") or "").strip(), str(body.get("json") or "").strip()
+        for label, value in (("classic", classic), ("json", js)):
+            if value and not value.lower().startswith(("http://", "https://")):
+                return jsonify({"ok": False, "error": f"{label}: нужен адрес вида https://host:порт/путь/"}), 400
+        with session_factory() as db:
+            panel = db.query(Panel).filter(Panel.id == panel_id).first()
+            if panel is None:
+                return jsonify({"ok": False, "error": "Panel not found"}), 404
+            set_manual_sub_settings(panel, classic, js)
+            if not classic and not js and registry is not None:
+                refresh_panel_sub_settings(db, registry, panel)   # ручной режим снят - читаем из панели
+            db.commit()
+            return jsonify(_sub_settings_payload(panel))
+
+    @app.post("/api/admin/panels/<panel_id>/sub-settings/refresh")
+    def admin_panel_sub_settings_refresh(panel_id: str):
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        if registry is None:
+            return jsonify({"ok": False, "error": "Panel registry unavailable"}), 503
+        with session_factory() as db:
+            panel = db.query(Panel).filter(Panel.id == panel_id).first()
+            if panel is None:
+                return jsonify({"ok": False, "error": "Panel not found"}), 404
+            refresh_panel_sub_settings(db, registry, panel)
+            db.commit()
+            return jsonify(_sub_settings_payload(panel))

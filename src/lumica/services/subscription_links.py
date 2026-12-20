@@ -34,6 +34,7 @@ def build_subscription_urls(
     explicit_url: str | None = None,
     *,
     extra_roots: tuple[str, ...] | list[str] = (),
+    prefixes: tuple[str, ...] | list[str] = (),
     warn=None,
 ) -> list[str]:
     sid = str(sub_id or "").strip()
@@ -46,6 +47,10 @@ def build_subscription_urls(
             urls.append(value)
 
     _append(explicit_url)
+    # Настоящий адрес подписки панели (порт и путь из её настроек) - раньше любых догадок.
+    for prefix in prefixes:
+        if prefix and sid:
+            _append(f"{str(prefix).rstrip('/')}/{sid_quoted}")
 
     public_base = os.getenv("PANEL_PUBLIC_BASE_URL", "").strip().rstrip("/")
     subscription_base = os.getenv("PANEL_SUBSCRIPTION_BASE_URL", "").strip().rstrip("/")

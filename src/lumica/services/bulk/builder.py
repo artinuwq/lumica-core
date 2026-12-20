@@ -26,6 +26,7 @@ class SourceSnapshot:
     server_id: str | None
     links: tuple[str, ...] = ()
     ok: bool = True
+    note: str = field(default="", compare=False)   # диагностика (адрес без секретов), в логику не входит
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,7 @@ class BulkResult:
     cache: dict[str, CachedSource] = field(default_factory=dict)
     stale_sources: list[str] = field(default_factory=list)
     dropped_sources: list[str] = field(default_factory=list)
+    status: dict[str, dict] = field(default_factory=dict)   # source_key -> {server_id, state, note}
 
 
 def build_bulk(
@@ -72,6 +74,8 @@ def build_bulk(
     for src in sources:
         fresh = src.ok and bool(src.links)
         stale = False
+        result.status[src.source_key] = {
+            "server_id": src.server_id, "state": "ok" if fresh else "failed", "note": src.note}
         if fresh:
             links = tuple(src.links)
             result.cache[src.source_key] = CachedSource(src.server_id, links, now, 0)
@@ -83,6 +87,7 @@ def build_bulk(
                 continue
             links = old.links
             stale = True
+            result.status[src.source_key]["state"] = "stale"
             result.stale_sources.append(src.source_key)
             result.cache[src.source_key] = CachedSource(
                 old.server_id, old.links, old.fetched_at, old.failures + 1

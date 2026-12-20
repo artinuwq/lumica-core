@@ -88,7 +88,7 @@ def test_group_admin_gets_separate_message_for_each_member(monkeypatch):
     assert texts[1].startswith("Подписка участника группы\n👤 Kid") and "https://panel.example/sub/abc" in texts[1]
     assert "Дата оплаты" not in texts[1] and "Цена" not in texts[1]  # у участника только ссылки
     # мульти-подписка участника (у него есть активная подписка и ссылка) - сразу после его ссылок
-    assert texts[2].startswith("🔗 Мульти-подписка участника группы\n👤 Kid") and "/sub/bulk/" in texts[2]
+    assert texts[2].startswith("🔗 Мульти-подписка участника группы\n👤 Kid") and "/BulkSub/" in texts[2]
     assert texts[3] == "👤 NoSub\nПодписки нет."
     assert len(member_view) == 2 and "только администратор" in member_view[0]
     assert member_view[1].startswith("🔗 Мульти-подписка\n")

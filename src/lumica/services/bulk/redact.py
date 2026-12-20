@@ -17,9 +17,14 @@ def redact_url(url: str | None) -> str:
     host = parts.hostname or ""
     port = f":{parts.port}" if parts.port else ""
     segments = [s for s in parts.path.split("/") if s]
-    shown = "/".join(segments[:-1] + ["***"]) if segments else ""
-    path = f"/{shown}" if shown else ""
-    return f"{parts.scheme}://{host}{port}{path}"
+    # Путь подписки у 3x-ui часто секретный: показываем только типовые "sub"/"json"/"subcrp".
+    if len(segments) >= 2 and segments[0].lower() in {"sub", "json", "subcrp"}:
+        shown = f"/{segments[0]}/***"
+    elif segments:
+        shown = "/…/***"
+    else:
+        shown = ""
+    return f"{parts.scheme}://{host}{port}{shown}"
 
 
 def redact_link(link: str | None) -> str:

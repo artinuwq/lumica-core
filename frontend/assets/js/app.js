@@ -52,6 +52,8 @@ const statusCard = document.getElementById("status-card");
         const adminInboundVisibilityUrl = (panelInboundId) => `${window.location.origin}/api/admin/inbounds/${panelInboundId}/visibility`;
         const adminInboundClientsUrl = (panelInboundId) => `${window.location.origin}/api/admin/inbounds/${panelInboundId}/clients`;
         const adminUserBindingsUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bindings`;
+        const adminPanelSubSettingsUrl = (panelId, suffix = "") =>
+            `${adminPanelsUrl}/${encodeURIComponent(panelId)}/sub-settings${suffix}`;
         const adminUserBulkUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk`;
         const adminUserBulkRotateUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/rotate`;
         const adminUserOverviewUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/overview`;
@@ -280,6 +282,12 @@ const statusCard = document.getElementById("status-card");
             [workClientsFiltersOverlayEl, "Фильтры"],
         ]);
         const workSubTypeChipsEl = document.getElementById("work-sub-type-chips");
+        const workPanelSubClassicEl = document.getElementById("work-panel-sub-classic");
+        const workPanelSubJsonEl = document.getElementById("work-panel-sub-json");
+        const workPanelSubStatusEl = document.getElementById("work-panel-sub-status");
+        const workPanelSubRefreshBtnEl = document.getElementById("work-panel-sub-refresh-btn");
+        const workPanelSubSaveBtnEl = document.getElementById("work-panel-sub-save-btn");
+        const workPanelSubResetBtnEl = document.getElementById("work-panel-sub-reset-btn");
         const workBulkCopyBtnEl = document.getElementById("work-bulk-copy-btn");
         const workBulkXrayBtnEl = document.getElementById("work-bulk-xray-btn");
         const workBulkRotateBtnEl = document.getElementById("work-bulk-rotate-btn");
@@ -5873,6 +5881,73 @@ const statusCard = document.getElementById("status-card");
             }
         }
 
+
+        // ---- Адрес подписки панели (порт и путь подписки 3x-ui)
+        function setWorkPanelSubStatus(message, tone = "") {
+            if (!workPanelSubStatusEl) return;
+            workPanelSubStatusEl.classList.remove("success", "error");
+            if (!message) {
+                workPanelSubStatusEl.textContent = "";
+                workPanelSubStatusEl.classList.add("hidden");
+                return;
+            }
+            if (tone === "success" || tone === "error") workPanelSubStatusEl.classList.add(tone);
+            workPanelSubStatusEl.textContent = message;
+            workPanelSubStatusEl.classList.remove("hidden");
+        }
+
+        function renderWorkPanelSub(info) {
+            if (workPanelSubClassicEl) workPanelSubClassicEl.value = info?.classic || "";
+            if (workPanelSubJsonEl) workPanelSubJsonEl.value = info?.json || "";
+            const lines = [];
+            if (info?.manual) lines.push("Задано вручную.");
+            else if (info?.classic) lines.push("Определено из панели.");
+            else lines.push("Адрес не определён: задай его вручную.");
+            if (info?.error) lines.push(`Автоопределение: ${info.error}`);
+            setWorkPanelSubStatus(lines.join("\n"), info?.classic && !info?.error ? "success" : "error");
+        }
+
+        async function loadWorkPanelSub(panelId) {
+            if (!panelId) return;
+            try {
+                renderWorkPanelSub(await fetchJson(adminPanelSubSettingsUrl(panelId), false));
+            } catch (err) {
+                console.error("panel sub settings error:", err);
+                setWorkPanelSubStatus(err?.message || "Не удалось загрузить адрес подписки", "error");
+            }
+        }
+
+        async function runWorkPanelSub(action) {
+            const panelId = String(workState.selectedPanelId || "").trim();
+            if (!panelId) return;
+            const buttons = [workPanelSubRefreshBtnEl, workPanelSubSaveBtnEl, workPanelSubResetBtnEl];
+            buttons.forEach((btn) => { if (btn) btn.disabled = true; });
+            setWorkPanelSubStatus("Выполняю…");
+            try {
+                let info;
+                if (action === "refresh") {
+                    info = await postJson(adminPanelSubSettingsUrl(panelId, "/refresh"), {});
+                } else if (action === "reset") {
+                    info = await postJson(adminPanelSubSettingsUrl(panelId), { classic: "", json: "" });
+                } else {
+                    info = await postJson(adminPanelSubSettingsUrl(panelId), {
+                        classic: String(workPanelSubClassicEl?.value || "").trim(),
+                        json: String(workPanelSubJsonEl?.value || "").trim(),
+                    });
+                }
+                renderWorkPanelSub(info);
+            } catch (err) {
+                console.error("panel sub settings error:", err);
+                setWorkPanelSubStatus(err?.message || "Не удалось выполнить действие", "error");
+            } finally {
+                buttons.forEach((btn) => { if (btn) btn.disabled = false; });
+            }
+        }
+
+        workPanelSubRefreshBtnEl?.addEventListener("click", () => runWorkPanelSub("refresh"));
+        workPanelSubSaveBtnEl?.addEventListener("click", () => runWorkPanelSub("save"));
+        workPanelSubResetBtnEl?.addEventListener("click", () => runWorkPanelSub("reset"));
+
         async function openWorkPanelDetail(panelIdRaw) {
             const panelId = String(panelIdRaw || "").trim();
             if (!panelId) return;
@@ -5881,6 +5956,8 @@ const statusCard = document.getElementById("status-card");
             }
             renderWorkPanelDetail(panelId);
             switchWorkPage("work-panel-detail-page");
+            setWorkPanelSubStatus("");
+            loadWorkPanelSub(panelId);
         }
 
         async function toggleWorkPanelActive(panel) {
@@ -7655,6 +7732,12 @@ const statusCard = document.getElementById("status-card");
                     lines.push(`${idx + 1}. ${name} (${role})${srv.stale ? " • не обновлялся" : ""}`);
                 });
             }
+            (Array.isArray(info?.sources) ? info.sources : [])
+                .filter((src) => src && src.state !== "ok")
+                .forEach((src) => {
+                    const label = src.state === "stale" ? "не обновился (показан прошлый список)" : "не отвечает";
+                    lines.push(`⚠️ ${src.server || "сервер"}: ${label}. ${src.note || ""}`.trim());
+                });
             const skipped = Array.isArray(info?.xray_skipped) ? info.xray_skipped.length : 0;
             if (skipped) lines.push(`В автовыборе нет серверов: ${skipped} (не поддерживаются ядром)`);
             return lines.join("\n");

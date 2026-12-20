@@ -239,6 +239,22 @@ class XUIClient:
                     errors.append(f"{url}: {exc}")
         raise RuntimeError(f"Failed to fetch 3X-UI endpoint: {' | '.join(errors)}")
 
+    def get_sub_settings(self) -> dict[str, Any]:
+        """Настройки панели (subPort, subPath, subJsonPath, subDomain, subURI...).
+
+        Эндпоинт лежит вне /panel/api, поэтому доступен не всегда (при токене панель
+        может его не принять) - тогда бросаем RuntimeError, и адрес задаётся вручную."""
+        payload = self._post_first_json(["/panel/setting/all", "/setting/all"])
+        obj = payload.get("obj") if isinstance(payload, dict) else None
+        if isinstance(obj, str):
+            try:
+                obj = json.loads(obj)
+            except ValueError:
+                obj = None
+        if not isinstance(obj, dict) or not any(k in obj for k in ("subPort", "subPath", "subURI", "subEnable")):
+            raise RuntimeError("3X-UI не вернул настройки подписки (нет доступа к /panel/setting/all)")
+        return obj
+
     def get_status(self) -> Any:
         return self._get_first_json([
             "/panel/api/server/status",

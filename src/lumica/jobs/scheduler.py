@@ -21,6 +21,7 @@ from lumica.jobs.bulk_refresh import run_bulk_refresh
 from lumica.jobs.load_sampler import run_load_sampling
 from lumica.jobs.expire_subscriptions import run_expire_subscriptions
 from lumica.jobs.panel_monitor import run_panel_monitoring
+from lumica.jobs.sub_settings_refresh import run_sub_settings_refresh
 from lumica.jobs.subscription_reminders import run_subscription_reminders
 from lumica.jobs.payment_due_reminders import run_payment_due_reminders
 from lumica.services.panels import PanelRegistry, sync_all_panels, sync_group_members_from_inbounds
@@ -105,6 +106,7 @@ def _sync_panels(registry: PanelRegistry) -> None:
 def build_jobs(registry: PanelRegistry) -> list[ScheduledJob]:
     sync_interval = max(30, int(os.getenv("PANEL_SYNC_INTERVAL_SEC", "300")))
     expire_interval = max(60, int(os.getenv("EXPIRE_SUBSCRIPTIONS_INTERVAL_SEC", "3600")))
+    sub_settings_interval = max(120, int(os.getenv("SUB_SETTINGS_REFRESH_SEC", "900")))
     sample_interval = max(30, int(os.getenv("LOAD_SAMPLE_INTERVAL_SEC", "60")))
     assign_interval = max(60, int(os.getenv("ASSIGNMENT_INTERVAL_SEC", "300")))
     bulk_interval = max(60, int(os.getenv("BULK_REFRESH_INTERVAL_SEC", "300")))
@@ -115,6 +117,7 @@ def build_jobs(registry: PanelRegistry) -> list[ScheduledJob]:
         ScheduledJob("напоминания об окончании", reminders_interval, run_subscription_reminders),
         ScheduledJob("напоминания об оплате", 30, run_payment_due_reminders),
         ScheduledJob("мониторинг серверов", 60, lambda: run_panel_monitoring(registry)),
+        ScheduledJob("настройки подписок панелей", sub_settings_interval, lambda: run_sub_settings_refresh(registry)),
         ScheduledJob("обновление Bulk-подписок", bulk_interval, run_bulk_refresh),
         ScheduledJob("замеры нагрузки серверов", sample_interval, lambda: run_load_sampling(registry)),
         ScheduledJob("распределение пользователей", assign_interval, run_user_assignment),
