@@ -15,9 +15,11 @@ from lumica.services.bulk import apply_priority, encode_bulk
 from lumica.services.bulk.links import bulk_urls, public_base_url
 from lumica.services.bulk.service import (
     find_user_by_token,
-    get_bulk_entries,
+    get_bulk_outcome,
     get_or_create_token,
+    BACKGROUND_BUDGET_SECONDS,
     has_bulk_sources,
+    public_budget_seconds,
     refresh_user_bulk,
     rotate_token,
 )
@@ -85,23 +87,24 @@ def register_bulk_routes(app, deps):
         """Записи Bulk в порядке персонального плана (Primary первым) и сам план.
         Если собрать нечего, повторную сетевую попытку делаем не чаще раза в минуту."""
         may_refresh = time.time() - failed_at.get(user_id, 0.0) >= RETRY_AFTER_SECONDS
-        kwargs = {"refresh_if_empty": may_refresh}
+        kwargs = {"refresh_if_empty": may_refresh, "budget": public_budget_seconds()}
         if fetch:
             kwargs["fetch"] = fetch
-        entries = get_bulk_entries(db, user_id, **kwargs)
-        if entries:
+        outcome = get_bulk_outcome(db, user_id, **kwargs)
+        if outcome.entries:
             failed_at.pop(user_id, None)
         elif may_refresh:
             failed_at[user_id] = time.time()
         plan = priority_plan(db, user_id)
-        return apply_priority(entries, plan.order), plan
+        return apply_priority(outcome.entries, plan.order), plan, outcome
 
     def _serve(token: str, force_xray: bool | None = None):
+        started = time.monotonic()
         with session_factory() as db:
             user_id = find_user_by_token(db, token)
             if user_id is None or not active_subscription(db, user_id):
                 return Response("Not found", status=404, mimetype="text/plain")
-            entries, plan = _entries(db, user_id)
+            entries, plan, outcome = _entries(db, user_id)
             has_sources = has_bulk_sources(db, user_id) if not entries else True
             db.commit()
         if not entries:
@@ -122,10 +125,16 @@ def register_bulk_routes(app, deps):
         if response is None:
             response = Response(encode_bulk(entries), mimetype="text/plain")
         response.headers["Cache-Control"] = "no-store"
-        response.headers["profile-update-interval"] = UPDATE_INTERVAL_HOURS
+        # Список собран не полностью (часть источников не успела ответить) - пусть клиент зайдёт скорее.
+        response.headers["profile-update-interval"] = UPDATE_INTERVAL_HOURS if outcome.complete else "1"
         response.headers["profile-title"] = "Lumica"
         if plan.version:
             response.headers["X-Lumica-Plan-Version"] = plan.version
+        took = time.monotonic() - started
+        (logger.warning if took > 5 else logger.info)(
+            "bulk: пользователь=%s формат=%s серверов=%d обновление_кэша=%s полный=%s за %.1f с",
+            user_id, "xray" if as_xray else "classic", len(entries), outcome.refreshed, outcome.complete, took,
+        )
         return response
 
     @app.get("/BulkSub/<token>")
@@ -150,7 +159,7 @@ def register_bulk_routes(app, deps):
             if not active_subscription(db, auth["user_id"]):
                 return jsonify({"ok": False, "error": "Active subscription required"}), 403
             token = get_or_create_token(db, auth["user_id"])
-            entries, plan = _entries(db, auth["user_id"])
+            entries, plan, _outcome = _entries(db, auth["user_id"])
             db.commit()
         url, xray_url = _urls(token)
         return jsonify(
@@ -191,6 +200,7 @@ def register_bulk_routes(app, deps):
             token = get_or_create_token(db, user_id)
             # Админ видит живое состояние: обновляем источники прямо сейчас и показываем, что с каждым.
             refresh_kwargs = {"fetch": fetch} if fetch else {}
+            refresh_kwargs["budget"] = BACKGROUND_BUDGET_SECONDS
             result = refresh_user_bulk(db, user_id, **refresh_kwargs)
             plan = priority_plan(db, user_id)
             entries = apply_priority(result.entries, plan.order)

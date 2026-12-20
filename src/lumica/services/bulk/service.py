@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import secrets
-from dataclasses import replace
+import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 import requests
@@ -25,15 +28,29 @@ from lumica.services.subscription_links import build_subscription_urls, panel_ro
 
 logger = logging.getLogger(__name__)
 
-FETCH_TIMEOUT_SECONDS = 8
-MAX_SOURCE_ATTEMPTS = 4   # адресов-кандидатов на источник за один проход (иначе долгие таймауты)
+FETCH_CONNECT_TIMEOUT = 3.0   # недоступный адрес не должен держать нас по 8 секунд
+FETCH_READ_TIMEOUT = 5.0
+MAX_SOURCE_ATTEMPTS = 4       # адресов-кандидатов на источник за один проход
+MAX_PARALLEL_SOURCES = 8
+BACKGROUND_BUDGET_SECONDS = 40.0   # общий лимит времени фонового обновления одного пользователя
+
+
+def public_budget_seconds() -> float:
+    """Сколько секунд максимум ждём источники прямо во время запроса клиента (Happ и др.
+    ждут ответа ограниченное время): остальное доберёт фоновая задача."""
+    try:
+        return max(1.0, float(os.getenv("BULK_REQUEST_BUDGET_SEC", "6")))
+    except ValueError:
+        return 6.0
 
 # 12 символов без похожих (0 O o 1 l I): 56^12 ~ 2^70 вариантов.
 TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 TOKEN_LENGTH = 12
 
 
-def fetch_subscription_links(url: str, *, timeout: float = FETCH_TIMEOUT_SECONDS) -> list[str] | None:
+def fetch_subscription_links(
+    url: str, *, timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT)
+) -> list[str] | None:
     """Ссылки из sub-URL; None при сетевой/HTTP-ошибке (в лог - без секретов)."""
     try:
         response = requests.get(url, timeout=timeout)
@@ -55,15 +72,53 @@ def _utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def collect_sources(db, user_id: int, fetch=fetch_subscription_links) -> list[SourceSnapshot]:
-    """По одному источнику на (панель, sub_id) активных VpnAccount пользователя."""
+def _call_fetch(fetch, url: str, deadline: float | None):
+    """Один запрос; у настоящего загрузчика таймаут не больше оставшегося времени."""
+    if deadline is not None and fetch is fetch_subscription_links:
+        remaining = max(0.5, deadline - time.monotonic())
+        return fetch(url, timeout=(min(FETCH_CONNECT_TIMEOUT, remaining), min(FETCH_READ_TIMEOUT, remaining)))
+    return fetch(url)
+
+
+def _fetch_source(key, panel_id, candidates, fetch, deadline) -> SourceSnapshot:
+    tried: list[str] = []
+    links: list[str] | None = None
+    used = None
+    out_of_time = False
+    for url in candidates[:MAX_SOURCE_ATTEMPTS]:
+        if deadline is not None and deadline - time.monotonic() < 0.3:
+            out_of_time = True
+            break
+        tried.append(url)
+        got = _call_fetch(fetch, url, deadline)
+        if got:
+            links, used = got, url
+            break
+    if links:
+        note = f"получено {len(links)} ссылок: {redact_url(used)}"
+    elif tried:
+        note = f"нет ответа (проверено адресов: {len(tried)}): {', '.join(redact_url(u) for u in tried)}"
+        if out_of_time:
+            note += "; остальные не успели проверить (лимит времени)"
+    elif out_of_time:
+        note = "не успели проверить (лимит времени), повтор в фоне"
+    else:
+        note = "адрес подписки неизвестен (нет sub_id или настроек подписки панели)"
+    return SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note)
+
+
+def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget: float | None = None) -> list[SourceSnapshot]:
+    """По одному источнику на (панель, sub_id) активных VpnAccount пользователя.
+
+    Источники опрашиваются параллельно и укладываются в ``budget`` секунд (если задан):
+    раньше они шли по очереди, и недоступные адреса складывали таймауты."""
     accounts = (
         db.query(VpnAccount)
         .filter(VpnAccount.user_id == user_id, VpnAccount.status == "active")
         .order_by(VpnAccount.id)
         .all()
     )
-    sources: list[SourceSnapshot] = []
+    plans: list[tuple[str, str | None, list[str]]] = []
     seen: set[str] = set()
     for account in accounts:
         meta = account.meta_json if isinstance(account.meta_json, dict) else {}
@@ -84,23 +139,16 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links) -> list[So
                 extra_roots.append(root)
             if panel is not None and sub_prefixes(panel).classic:
                 prefixes.append(sub_prefixes(panel).classic)
-        links: list[str] | None = None
         candidates = build_subscription_urls(sub_id, meta.get("sub_url"), extra_roots=extra_roots, prefixes=prefixes)
-        tried = candidates[:MAX_SOURCE_ATTEMPTS]
-        used = None
-        for url in tried:
-            got = fetch(url)
-            if got:
-                links, used = got, url
-                break
-        if links:
-            note = f"получено {len(links)} ссылок: {redact_url(used)}"
-        elif tried:
-            note = f"нет ответа (проверено адресов: {len(tried)}): {', '.join(redact_url(u) for u in tried)}"
-        else:
-            note = "адрес подписки неизвестен (нет sub_id или настроек подписки панели)"
-        sources.append(SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note))
-    return sources
+        plans.append((key, panel_id, candidates))
+    if not plans:
+        return []
+    deadline = time.monotonic() + budget if budget else None
+    if len(plans) == 1:
+        return [_fetch_source(*plans[0], fetch, deadline)]
+    with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_SOURCES, len(plans))) as pool:
+        futures = [pool.submit(_fetch_source, *plan, fetch, deadline) for plan in plans]
+        return [f.result() for f in futures]   # порядок источников сохраняется
 
 
 def _cache_rows(db, user_id: int) -> dict[str, BulkSourceCache]:
@@ -108,14 +156,16 @@ def _cache_rows(db, user_id: int) -> dict[str, BulkSourceCache]:
     return {row.source_key: row for row in rows}
 
 
-def refresh_user_bulk(db, user_id: int, *, fetch=fetch_subscription_links, now: float | None = None) -> BulkResult:
+def refresh_user_bulk(
+    db, user_id: int, *, fetch=fetch_subscription_links, now: float | None = None, budget: float | None = None
+) -> BulkResult:
     now = now if now is not None else datetime.now(timezone.utc).timestamp()
     rows = _cache_rows(db, user_id)
     previous = {
         k: CachedSource(r.server_id, tuple(r.links or ()), _utc(r.fetched_at).timestamp(), int(r.failures or 0))
         for k, r in rows.items()
     }
-    sources = collect_sources(db, user_id, fetch)
+    sources = collect_sources(db, user_id, fetch, budget=budget)
     result = build_bulk(sources, previous, now=now)
     current_keys = {s.source_key for s in sources}
 
@@ -159,14 +209,33 @@ def load_cached_entries(db, user_id: int) -> list[BulkEntry]:
     return entries
 
 
-def get_bulk_entries(
-    db, user_id: int, *, fetch=fetch_subscription_links, refresh_if_empty: bool = True
-) -> list[BulkEntry]:
-    """Из кэша; при пустом кэше (первый запрос) один раз обновляет синхронно."""
+@dataclass
+class BulkOutcome:
+    entries: list[BulkEntry]
+    refreshed: bool = False      # кэш обновлялся прямо в этом запросе
+    complete: bool = True        # все источники отвечают (нет устаревших и недоступных)
+
+
+def get_bulk_outcome(
+    db, user_id: int, *, fetch=fetch_subscription_links, refresh_if_empty: bool = True, budget: float | None = None
+) -> BulkOutcome:
+    """Из кэша; при пустом кэше (первый запрос) один раз обновляет с ограничением по времени."""
     entries = load_cached_entries(db, user_id)
-    if entries or not refresh_if_empty:
-        return entries
-    return refresh_user_bulk(db, user_id, fetch=fetch).entries
+    if entries:
+        return BulkOutcome(entries, False, not any(e.stale for e in entries))
+    if not refresh_if_empty:
+        return BulkOutcome([], False, False)
+    result = refresh_user_bulk(db, user_id, fetch=fetch, budget=budget)
+    complete = not result.stale_sources and not result.dropped_sources and all(
+        st["state"] == "ok" for st in result.status.values()
+    )
+    return BulkOutcome(result.entries, True, complete)
+
+
+def get_bulk_entries(
+    db, user_id: int, *, fetch=fetch_subscription_links, refresh_if_empty: bool = True, budget: float | None = None
+) -> list[BulkEntry]:
+    return get_bulk_outcome(db, user_id, fetch=fetch, refresh_if_empty=refresh_if_empty, budget=budget).entries
 
 
 def _new_token(db) -> str:
