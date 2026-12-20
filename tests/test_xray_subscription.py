@@ -135,7 +135,7 @@ def test_costs_are_capped_for_many_servers():
 def test_unsupported_entries_are_skipped_and_reported_without_secrets():
     ents = entries_for(("p1", ["trojan://secretpass@t.example.com:443#t", link()]))
     sub = build_xray_subscription(ents, ["p1"])
-    assert len(sub.configs) == 2 and sub.skipped == ["trojan: unsupported protocol"]
+    assert len(sub.configs) == 2 and sub.skipped == ["t: unsupported protocol"]   # имя подключения + причина
     assert "secretpass" not in json.dumps(sub.skipped)
 
 

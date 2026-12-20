@@ -24,3 +24,15 @@ def bulk_urls(token: str, base: str) -> tuple[str, str]:
     приложения, которое не определилось само, администратор может добавить ?format=xray."""
     url = f"{base.rstrip('/')}/{ROUTE}/{token}"
     return url, f"{url}?format=xray"
+
+
+def insecure_link_warning(url: str) -> str | None:
+    """Приложения (особенно iOS) не принимают подписки по http:// - подсказка админу."""
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url or "")
+    host = (parts.hostname or "").lower()
+    if parts.scheme == "http" and host not in {"localhost", "127.0.0.1", "::1"}:
+        return ("Ссылка начинается с http://: многие приложения не принимают такие подписки. "
+                "Задай PUBLIC_BASE_URL=https://твой-домен (или проверь заголовок X-Forwarded-Proto в nginx).")
+    return None

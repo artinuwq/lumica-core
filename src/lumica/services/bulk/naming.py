@@ -17,7 +17,7 @@ from lumica.services.bulk.normalize import normalize_name
 
 SEPARATOR = " • "
 MAX_DISPLAY_NAME = 64
-_SEP_CLASS = r"[-._@:~|\s]"
+_SEP_CLASS = r"[-._@:~|/\s•·—–]"
 
 
 def flag_emoji(code: str | None) -> str:
@@ -50,7 +50,7 @@ def clean_display_name(value) -> str | None:
 
 
 def _email_regex(email: str) -> str:
-    parts = [re.escape(p) for p in re.split(r"[-._@:~|\s]+", email.strip()) if p]
+    parts = [re.escape(p) for p in re.split(r"[-._@:~|/\s•·—–]+", email.strip()) if p]
     return rf"{_SEP_CLASS}*".join(parts)
 
 

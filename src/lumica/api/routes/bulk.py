@@ -12,7 +12,7 @@ from flask import Response, jsonify, request
 
 from lumica.domain.models import Panel, PanelInbound, Region, User
 from lumica.services.bulk import apply_priority, encode_bulk
-from lumica.services.bulk.links import bulk_urls, public_base_url
+from lumica.services.bulk.links import bulk_urls, insecure_link_warning, public_base_url
 from lumica.services.bulk.naming import clean_display_name, name_entries, public_name_for_inbound
 from lumica.services.bulk.service import (
     find_user_by_token,
@@ -72,8 +72,14 @@ def register_bulk_routes(app, deps):
     registry = deps.get("panel_registry")
     failed_at: dict[int, float] = {}  # пользователь -> когда последний раз не удалось собрать Bulk
 
+    def _request_base() -> str:
+        """Адрес, по которому клиент пришёл к нам. За nginx Flask видит http - берём заголовки прокси."""
+        proto = (request.headers.get("X-Forwarded-Proto") or request.scheme).split(",")[0].strip() or request.scheme
+        host = (request.headers.get("X-Forwarded-Host") or request.host).split(",")[0].strip() or request.host
+        return f"{proto}://{host}"
+
     def _urls(token: str) -> tuple[str, str]:
-        return bulk_urls(token, public_base_url(request.host_url))
+        return bulk_urls(token, public_base_url(_request_base()))
 
     def _servers(entries, plan):
         servers = [
@@ -228,6 +234,7 @@ def register_bulk_routes(app, deps):
                 "servers": _servers(entries, plan),
                 "sources": sources,
                 "xray_skipped": skipped,
+                "warnings": [w for w in (insecure_link_warning(url),) if w],
             }
         )
 

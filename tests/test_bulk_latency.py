@@ -111,7 +111,7 @@ def test_real_fetch_gets_timeout_bounded_by_remaining_budget(factory, monkeypatc
     seed(factory, 1)
     seen = []
 
-    def fake_get(url, timeout=None):
+    def fake_get(url, timeout=None, **kwargs):
         seen.append(timeout)
         raise requests.ConnectTimeout()
 

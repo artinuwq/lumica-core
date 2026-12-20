@@ -48,17 +48,44 @@ TOKEN_ALPHABET = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 TOKEN_LENGTH = 12
 
 
+def _verify_tls() -> bool:
+    """Проверка сертификата при загрузке подписок. Отключается только явно (самоподписанный
+    сертификат на панели): BULK_FETCH_VERIFY_TLS=0."""
+    return os.getenv("BULK_FETCH_VERIFY_TLS", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def fetch_subscription_detailed(
+    url: str, *, timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT)
+) -> tuple[list[str] | None, str]:
+    """(ссылки | None, причина сбоя). Причина короткая и без секретов - её видит админ."""
+    try:
+        response = requests.get(url, timeout=timeout, verify=_verify_tls())
+        response.raise_for_status()
+        links = parse_subscription_payload(response.text or "")
+        return (links, "") if links else (None, "пустой ответ (в подписке нет ссылок)")
+    except requests.exceptions.SSLError:
+        return None, "ошибка сертификата (SSL)"
+    except requests.exceptions.ConnectTimeout:
+        return None, "таймаут соединения"
+    except requests.exceptions.ReadTimeout:
+        return None, "таймаут ответа"
+    except requests.exceptions.ConnectionError:
+        return None, "нет соединения"
+    except requests.exceptions.HTTPError as exc:
+        code = getattr(getattr(exc, "response", None), "status_code", None)
+        return None, f"HTTP {code}" if code else "HTTP-ошибка"
+    except Exception as exc:  # noqa: BLE001 - источник временно недоступен
+        return None, type(exc).__name__
+
+
 def fetch_subscription_links(
     url: str, *, timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT)
 ) -> list[str] | None:
-    """Ссылки из sub-URL; None при сетевой/HTTP-ошибке (в лог - без секретов)."""
-    try:
-        response = requests.get(url, timeout=timeout)
-        response.raise_for_status()
-        return parse_subscription_payload(response.text or "")
-    except Exception as exc:  # noqa: BLE001 - источник временно недоступен
-        logger.warning("bulk: source fetch failed for %s: %s", redact_url(url), type(exc).__name__)
-        return None
+    """Ссылки из sub-URL; None при сбое (в лог - без секретов)."""
+    links, reason = fetch_subscription_detailed(url, timeout=timeout)
+    if links is None:
+        logger.warning("bulk: source fetch failed for %s: %s", redact_url(url), reason)
+    return links
 
 
 def source_key(panel_id: str | None, sub_id: str) -> str:
@@ -72,16 +99,25 @@ def _utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def _call_fetch(fetch, url: str, deadline: float | None):
-    """Один запрос; у настоящего загрузчика таймаут не больше оставшегося времени."""
-    if deadline is not None and fetch is fetch_subscription_links:
-        remaining = max(0.5, deadline - time.monotonic())
-        return fetch(url, timeout=(min(FETCH_CONNECT_TIMEOUT, remaining), min(FETCH_READ_TIMEOUT, remaining)))
-    return fetch(url)
+def _call_fetch(fetch, url: str, deadline: float | None) -> tuple[list[str] | None, str]:
+    """Один запрос -> (ссылки, причина сбоя). У настоящего загрузчика таймаут не больше
+    оставшегося времени; у подменённого (тесты) причины нет."""
+    if fetch is fetch_subscription_links:
+        timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT)
+        if deadline is not None:
+            remaining = max(0.5, deadline - time.monotonic())
+            timeout = (min(FETCH_CONNECT_TIMEOUT, remaining), min(FETCH_READ_TIMEOUT, remaining))
+        links, reason = fetch_subscription_detailed(url, timeout=timeout)
+        if links is None:
+            logger.warning("bulk: source fetch failed for %s: %s", redact_url(url), reason)
+        return links, reason
+    links = fetch(url)
+    return links, "" if links else "нет данных"
 
 
 def _fetch_source(key, panel_id, candidates, fetch, deadline) -> SourceSnapshot:
     tried: list[str] = []
+    reasons: list[str] = []
     links: list[str] | None = None
     used = None
     out_of_time = False
@@ -90,14 +126,16 @@ def _fetch_source(key, panel_id, candidates, fetch, deadline) -> SourceSnapshot:
             out_of_time = True
             break
         tried.append(url)
-        got = _call_fetch(fetch, url, deadline)
+        got, reason = _call_fetch(fetch, url, deadline)
         if got:
             links, used = got, url
             break
+        reasons.append(reason)
     if links:
         note = f"получено {len(links)} ссылок: {redact_url(used)}"
     elif tried:
-        note = f"нет ответа (проверено адресов: {len(tried)}): {', '.join(redact_url(u) for u in tried)}"
+        details = "; ".join(f"{redact_url(u)} - {r or 'нет ответа'}" for u, r in zip(tried, reasons))
+        note = f"нет ответа (проверено адресов: {len(tried)}): {details}"
         if out_of_time:
             note += "; остальные не успели проверить (лимит времени)"
     elif out_of_time:

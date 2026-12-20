@@ -115,7 +115,7 @@ def build_xray_subscription(
         k = counters.get(rank, 0)
         outbound, note = vless_link_to_outbound(entry.link, f"srv-{rank}-{k}")
         if outbound is None:
-            result.skipped.append(f"{entry.scheme}: {note}")
+            result.skipped.append(f"{entry.name or entry.host}: {note}")
             continue
         if note:
             result.warnings.append(note)

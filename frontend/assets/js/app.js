@@ -7772,14 +7772,19 @@ const statusCard = document.getElementById("status-card");
                     lines.push(`${idx + 1}. ${name} (${role})${srv.stale ? " • не обновлялся" : ""}`);
                 });
             }
+            (Array.isArray(info?.warnings) ? info.warnings : []).forEach((w) => lines.push(`⚠️ ${w}`));
             (Array.isArray(info?.sources) ? info.sources : [])
                 .filter((src) => src && src.state !== "ok")
                 .forEach((src) => {
                     const label = src.state === "stale" ? "не обновился (показан прошлый список)" : "не отвечает";
                     lines.push(`⚠️ ${src.server || "сервер"}: ${label}. ${src.note || ""}`.trim());
                 });
-            const skipped = Array.isArray(info?.xray_skipped) ? info.xray_skipped.length : 0;
-            if (skipped) lines.push(`В автовыборе нет серверов: ${skipped} (не поддерживаются ядром)`);
+            if (servers.length && !servers.some((srv) => srv.role === "primary")) {
+                lines.push("Основной сервер сейчас без ссылок (недоступен): первым идёт ближайший запасной.");
+            }
+            (Array.isArray(info?.xray_skipped) ? info.xray_skipped : []).slice(0, 5).forEach((item) => {
+                lines.push(`Нет в автовыборе: ${item}`);
+            });
             return lines.join("\n");
         }
 
