@@ -116,7 +116,9 @@ def test_forwarded_headers_give_https_link_behind_proxy(monkeypatch):
     info = c.get("/api/vpn/bulk", headers=h, base_url="http://127.0.0.1:5000").get_json()
     assert info["url"].startswith("https://lumica.example.org/BulkSub/")
     plain = c.get("/api/vpn/bulk", base_url="http://lumica.example.org").get_json()
-    assert plain["url"].startswith("http://lumica.example.org/BulkSub/")          # без заголовков - как раньше
+    assert plain["url"].startswith("https://lumica.example.org/BulkSub/")         # публичный адрес - всегда https
+    lan = c.get("/api/vpn/bulk", base_url="http://192.168.1.10:5000").get_json()
+    assert lan["url"].startswith("http://192.168.1.10:5000/BulkSub/")             # локальная сеть остаётся http
 
 
 def test_public_base_url_env_beats_request(monkeypatch):
@@ -127,9 +129,12 @@ def test_public_base_url_env_beats_request(monkeypatch):
 
 def test_admin_gets_warning_for_http_links_only(monkeypatch):
     c = _client(monkeypatch)
-    warn = c.get("/api/admin/users/1/bulk", base_url="http://lumica.example.org").get_json()["warnings"]
+    warn = c.get("/api/admin/users/1/bulk", base_url="http://192.168.1.10:5000").get_json()["warnings"]
     assert len(warn) == 1 and "PUBLIC_BASE_URL" in warn[0]
-    ok = c.get("/api/admin/users/1/bulk", headers={"X-Forwarded-Proto": "https"}, base_url="http://lumica.example.org").get_json()
-    assert ok["warnings"] == []
+    ok = c.get("/api/admin/users/1/bulk", base_url="http://lumica.example.org").get_json()
+    assert ok["warnings"] == [] and ok["url"].startswith("https://")
+    monkeypatch.setenv("PUBLIC_BASE_URL", "http://lumica.example.org")           # явный http не меняем, но предупреждаем
+    explicit = c.get("/api/admin/users/1/bulk").get_json()
+    assert explicit["url"].startswith("http://") and len(explicit["warnings"]) == 1
     assert insecure_link_warning("http://localhost:5000/BulkSub/x") is None
     assert insecure_link_warning("https://a.example/BulkSub/x") is None

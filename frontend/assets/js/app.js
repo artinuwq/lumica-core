@@ -6459,6 +6459,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         async function loadSelectedUserBindings() {
+            resetWorkBulkCache();
             setWorkBulkStatus("");
             if (!workState.selectedUserId) {
                 workState.bindings = [];
@@ -7788,21 +7789,61 @@ const statusCard = document.getElementById("status-card");
             return lines.join("\n");
         }
 
+        // Telegram разрешает копирование только сразу после нажатия, поэтому данные получаем
+        // первым нажатием и кладём в кэш, а копируем без ожидания - вторым.
+        const WORK_BULK_CACHE_MS = 5 * 60 * 1000;
+        const workBulkCache = { userId: 0, info: null, at: 0 };
+
+        function resetWorkBulkCache() {
+            workBulkCache.userId = 0;
+            workBulkCache.info = null;
+            workBulkCache.at = 0;
+        }
+
+        function cachedWorkBulk(userId) {
+            if (workBulkCache.info && workBulkCache.userId === userId && Date.now() - workBulkCache.at < WORK_BULK_CACHE_MS) {
+                return workBulkCache.info;
+            }
+            return null;
+        }
+
+        async function tryCopyWorkBulk(info, kind) {
+            const url = kind === "xray" ? info.xray_url : info.url;
+            try {
+                await copyToClipboard(url);
+                setWorkBulkStatus(describeWorkBulk(info, "Ссылка скопирована"), "success");
+                return true;
+            } catch (_copyErr) {
+                return false;
+            }
+        }
+
         async function copyWorkBulkLink(kind) {
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
+            const cached = cachedWorkBulk(userId);
+            if (cached) {
+                // без await перед копированием: мы всё ещё внутри нажатия кнопки
+                if (!(await tryCopyWorkBulk(cached, kind))) {
+                    const url = kind === "xray" ? cached.xray_url : cached.url;
+                    setWorkBulkStatus(`${describeWorkBulk(cached, "Не удалось скопировать автоматически. Ссылка:")}\n${url}`, "error");
+                }
+                return;
+            }
             const btn = kind === "xray" ? workBulkXrayBtnEl : workBulkCopyBtnEl;
             if (btn) btn.disabled = true;
             setWorkBulkStatus("Готовлю ссылку…");
             try {
                 const info = await fetchJson(adminUserBulkUrl(userId), false);
-                const url = kind === "xray" ? info.xray_url : info.url;
-                try {
-                    await copyToClipboard(url);
-                    setWorkBulkStatus(describeWorkBulk(info, "Ссылка скопирована"), "success");
-                } catch (_copyErr) {
-                    // Буфер недоступен (например, после ожидания ответа): показываем ссылку для ручного копирования.
-                    setWorkBulkStatus(`${describeWorkBulk(info, "Не удалось скопировать автоматически. Ссылка:")}\n${url}`, "error");
+                workBulkCache.userId = userId;
+                workBulkCache.info = info;
+                workBulkCache.at = Date.now();
+                if (!(await tryCopyWorkBulk(info, kind))) {
+                    const url = kind === "xray" ? info.xray_url : info.url;
+                    setWorkBulkStatus(
+                        `${describeWorkBulk(info, "Ссылка готова. Нажми кнопку ещё раз, чтобы скопировать.")}\n${url}`,
+                        "success"
+                    );
                 }
             } catch (err) {
                 console.error("bulk link error:", err);
@@ -7821,7 +7862,8 @@ const statusCard = document.getElementById("status-card");
             workBulkRotateBtnEl.disabled = true;
             try {
                 await postJson(adminUserBulkRotateUrl(userId), {});
-                setWorkBulkStatus("Ссылка перевыпущена. Старая больше не работает.", "success");
+                resetWorkBulkCache();
+                setWorkBulkStatus("Ссылка перевыпущена. Старая больше не работает. Нажми «Копировать», чтобы получить новую.", "success");
             } catch (err) {
                 console.error("bulk rotate error:", err);
                 setWorkBulkStatus(err?.message || "Не удалось перевыпустить ссылку", "error");

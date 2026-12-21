@@ -14,6 +14,7 @@ from datetime import datetime, timezone
 import requests
 
 from lumica.domain.models import BulkLink, BulkSourceCache, Panel, Subscription, VpnAccount
+from lumica.services.bulk.diagnose import client_facts, failure_hint
 from lumica.services.bulk.builder import (
     BulkEntry,
     BulkResult,
@@ -115,20 +116,22 @@ def _call_fetch(fetch, url: str, deadline: float | None) -> tuple[list[str] | No
     return links, "" if links else "нет данных"
 
 
-def _fetch_source(key, panel_id, candidates, fetch, deadline) -> SourceSnapshot:
+def _fetch_source(key, panel_id, candidates, hint, fetch, deadline) -> SourceSnapshot:
+    """candidates - [(url, subId)]; hint - почему может быть 404 (показывается только при сбое)."""
     tried: list[str] = []
     reasons: list[str] = []
     links: list[str] | None = None
     used = None
+    used_sid = None
     out_of_time = False
-    for url in candidates[:MAX_SOURCE_ATTEMPTS]:
+    for url, sid in candidates[:MAX_SOURCE_ATTEMPTS]:
         if deadline is not None and deadline - time.monotonic() < 0.3:
             out_of_time = True
             break
         tried.append(url)
         got, reason = _call_fetch(fetch, url, deadline)
         if got:
-            links, used = got, url
+            links, used, used_sid = got, url, sid
             break
         reasons.append(reason)
     if links:
@@ -138,26 +141,41 @@ def _fetch_source(key, panel_id, candidates, fetch, deadline) -> SourceSnapshot:
         note = f"нет ответа (проверено адресов: {len(tried)}): {details}"
         if out_of_time:
             note += "; остальные не успели проверить (лимит времени)"
+        if hint:
+            note += f"; {hint}"
     elif out_of_time:
         note = "не успели проверить (лимит времени), повтор в фоне"
     else:
         note = "адрес подписки неизвестен (нет sub_id или настроек подписки панели)"
-    return SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note)
+    return SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note, used_sub_id=used_sid)
+
+
+def _interleave(lists: list[list[tuple[str, str]]]) -> list[tuple[str, str]]:
+    """По кругу берём адреса у каждого subId, чтобы лимит попыток не съел вариант с другим subId."""
+    out: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for i in range(max((len(x) for x in lists), default=0)):
+        for lst in lists:
+            if i < len(lst) and lst[i][0] not in seen:
+                seen.add(lst[i][0])
+                out.append(lst[i])
+    return out
 
 
 def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget: float | None = None) -> list[SourceSnapshot]:
     """По одному источнику на (панель, sub_id) активных VpnAccount пользователя.
 
-    Источники опрашиваются параллельно и укладываются в ``budget`` секунд (если задан):
-    раньше они шли по очереди, и недоступные адреса складывали таймауты."""
+    Источники опрашиваются параллельно и укладываются в ``budget`` секунд (если задан).
+    Если на панели у клиента другой subId, чем сохранён в Lumica, пробуем оба; сработавший
+    subId (подтверждён рабочей ссылкой) записываем в аккаунт - ссылка исправляется сама."""
     accounts = (
         db.query(VpnAccount)
         .filter(VpnAccount.user_id == user_id, VpnAccount.status == "active")
         .order_by(VpnAccount.id)
         .all()
     )
-    plans: list[tuple[str, str | None, list[str]]] = []
-    seen: set[str] = set()
+    plans: list[tuple] = []
+    by_key: dict[str, list[VpnAccount]] = {}
     for account in accounts:
         meta = account.meta_json if isinstance(account.meta_json, dict) else {}
         sub_id = str(meta.get("sub_id") or "").strip()
@@ -165,9 +183,10 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
             continue
         panel_id = str(meta.get("panel_id") or "") or None
         key = source_key(panel_id, sub_id)
-        if key in seen:
+        if key in by_key:
+            by_key[key].append(account)
             continue
-        seen.add(key)
+        by_key[key] = [account]
         extra_roots: list[str] = []
         prefixes: list[str] = []
         if panel_id:
@@ -177,16 +196,31 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
                 extra_roots.append(root)
             if panel is not None and sub_prefixes(panel).classic:
                 prefixes.append(sub_prefixes(panel).classic)
-        candidates = build_subscription_urls(sub_id, meta.get("sub_url"), extra_roots=extra_roots, prefixes=prefixes)
-        plans.append((key, panel_id, candidates))
+        facts = client_facts(db, panel_id, account.identifier)
+        sids = [x for x in facts.sub_ids if x != sub_id] + [sub_id]      # отличающийся subId с панели - первым
+        lists = [
+            [(u, sid) for u in build_subscription_urls(
+                sid, meta.get("sub_url") if sid == sub_id else None, extra_roots=extra_roots, prefixes=prefixes)]
+            for sid in sids
+        ]
+        plans.append((key, panel_id, _interleave(lists), failure_hint(sub_id, facts)))
     if not plans:
         return []
     deadline = time.monotonic() + budget if budget else None
     if len(plans) == 1:
-        return [_fetch_source(*plans[0], fetch, deadline)]
-    with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_SOURCES, len(plans))) as pool:
-        futures = [pool.submit(_fetch_source, *plan, fetch, deadline) for plan in plans]
-        return [f.result() for f in futures]   # порядок источников сохраняется
+        results = [_fetch_source(*plans[0], fetch, deadline)]
+    else:
+        with ThreadPoolExecutor(max_workers=min(MAX_PARALLEL_SOURCES, len(plans))) as pool:
+            futures = [pool.submit(_fetch_source, *plan, fetch, deadline) for plan in plans]
+            results = [f.result() for f in futures]   # порядок источников сохраняется
+    for snap in results:
+        fixed = snap.used_sub_id
+        for account in by_key.get(snap.source_key, []):
+            meta = dict(account.meta_json or {})
+            if snap.ok and fixed and fixed != meta.get("sub_id"):
+                logger.info("bulk: subId аккаунта %s исправлен по данным панели (подтверждён рабочей ссылкой)", account.id)
+                account.meta_json = {**meta, "sub_id": fixed}
+    return results
 
 
 def _cache_rows(db, user_id: int) -> dict[str, BulkSourceCache]:

@@ -27,6 +27,7 @@ class SourceSnapshot:
     links: tuple[str, ...] = ()
     ok: bool = True
     note: str = field(default="", compare=False)   # диагностика (адрес без секретов), в логику не входит
+    used_sub_id: str | None = field(default=None, compare=False)   # subId, по которому подписка реально ответила
 
 
 @dataclass(frozen=True)

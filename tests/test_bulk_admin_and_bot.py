@@ -216,7 +216,7 @@ def test_admin_endpoints_on_real_app():
     assert re.fullmatch(r"https://lumica\.test/BulkSub/[A-Za-z0-9]{12}", out["url"])
     assert out["xray_url"] == out["url"] + "?format=xray"
     assert out["roles"] == [["p2", "primary"], ["p2", "primary"], ["p1", "fallback"]]
-    assert out["skipped"] == ["p2 • t: unsupported protocol"] and out["leak"] is False
+    assert out["skipped"] == ["p2 • t: unsupported protocol: trojan"] and out["leak"] is False
     assert out["same_again"] is True
     assert out["user_forbidden"] == 403 and out["anon"] in (401, 403) and out["user_rotate_forbidden"] == 403
     assert out["missing"] == 404

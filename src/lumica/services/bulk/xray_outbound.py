@@ -118,7 +118,8 @@ def vless_link_to_outbound(link: str, tag: str) -> tuple[dict | None, str]:
     """(outbound | None, причина/предупреждение). Причина никогда не содержит credentials."""
     raw = str(link or "").strip()
     if not raw.lower().startswith("vless://"):
-        return None, "unsupported protocol"
+        scheme = raw.split("://", 1)[0].lower()[:12] if "://" in raw else "?"
+        return None, f"unsupported protocol: {scheme}"
     try:
         parts = urlsplit(raw)
         port = parts.port
