@@ -5,8 +5,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import secrets
 import time
+from urllib.parse import urlsplit
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -55,6 +57,23 @@ def _verify_tls() -> bool:
     return os.getenv("BULK_FETCH_VERIFY_TLS", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
+def _http_reason(response, url: str) -> str:
+    """«HTTP 404 (Server: nginx) «404 page not found»»: по ответу видно, кто именно сказал 404 -
+    панель 3x-ui, nginx или что-то перед ними. Секретные части адреса из текста вырезаются."""
+    code = getattr(response, "status_code", None)
+    if not code:
+        return "HTTP-ошибка"
+    reason = f"HTTP {code}"
+    server = str(getattr(response, "headers", {}).get("Server", "") or "").strip()[:30]
+    if server:
+        reason += f" (Server: {server})"
+    body = re.sub(r"<[^>]+>", " ", str(getattr(response, "text", "") or ""))
+    body = " ".join(body.split())[:60]
+    for part in [p for p in urlsplit(url).path.split("/") if len(p) >= 6]:
+        body = body.replace(part, "***")
+    return f"{reason} «{body}»" if body else reason
+
+
 def fetch_subscription_detailed(
     url: str, *, timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT)
 ) -> tuple[list[str] | None, str]:
@@ -73,8 +92,7 @@ def fetch_subscription_detailed(
     except requests.exceptions.ConnectionError:
         return None, "нет соединения"
     except requests.exceptions.HTTPError as exc:
-        code = getattr(getattr(exc, "response", None), "status_code", None)
-        return None, f"HTTP {code}" if code else "HTTP-ошибка"
+        return None, _http_reason(getattr(exc, "response", None), url)
     except Exception as exc:  # noqa: BLE001 - источник временно недоступен
         return None, type(exc).__name__
 

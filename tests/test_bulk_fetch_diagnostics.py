@@ -13,8 +13,8 @@ GOOD = f"vless://{U}@a.example.com:443?type=tcp&security=tls&sni=a.example.com#a
 
 
 class Resp:
-    def __init__(self, text="", status=200):
-        self.text, self.status_code = text, status
+    def __init__(self, text="", status=200, headers=None):
+        self.text, self.status_code, self.headers = text, status, headers or {}
 
     def raise_for_status(self):
         if self.status_code >= 400:
@@ -41,6 +41,10 @@ def patch_get(monkeypatch, behaviour):
     (requests.exceptions.ConnectionError(), "нет соединения"),
     (Resp(status=404), "HTTP 404"),
     (Resp(status=403), "HTTP 403"),
+    (Resp(text="404 page not found", status=404), "HTTP 404 «404 page not found»"),                 # ответил сам gin/3x-ui
+    (Resp(text="<html><h1>404 Not Found</h1></html>", status=404, headers={"Server": "nginx"}),
+     "HTTP 404 (Server: nginx) «404 Not Found»"),                                                      # ответил nginx
+    (Resp(text="Error!", status=400), "HTTP 400 «Error!»"),                                           # 3x-ui: клиент не найден
     (Resp(text="<html>page</html>"), "пустой ответ (в подписке нет ссылок)"),
 ])
 def test_failure_reasons_are_readable(monkeypatch, behaviour, reason):
@@ -138,3 +142,9 @@ def test_admin_gets_warning_for_http_links_only(monkeypatch):
     assert explicit["url"].startswith("http://") and len(explicit["warnings"]) == 1
     assert insecure_link_warning("http://localhost:5000/BulkSub/x") is None
     assert insecure_link_warning("https://a.example/BulkSub/x") is None
+
+
+def test_http_reason_never_echoes_secret_parts_of_the_address(monkeypatch):
+    patch_get(monkeypatch, Resp(text="no route /PLpDoEhsubU0OoEdBK/er19i6rzbrhy9y27 here", status=404))
+    _, why = fetch_subscription_detailed(URL)
+    assert "PLpDoEhsubU0OoEdBK" not in why and "er19i6rzbrhy9y27" not in why and "***" in why
