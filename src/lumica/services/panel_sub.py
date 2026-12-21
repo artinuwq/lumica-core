@@ -96,14 +96,32 @@ def subscription_url(prefix: str | None, sub_id: str | None) -> str | None:
     return f"{prefix}{quote(sid)}" if prefix and sid else None
 
 
+def fetch_user_agent(panel) -> str | None:
+    """User-Agent, с которым панель отдаёт подписку Lumica (найден проверкой источников)."""
+    data = getattr(panel, "sub_settings", None)
+    ua = str(data.get("fetch_user_agent") or "").strip() if isinstance(data, dict) else ""
+    return ua or None
+
+
+def set_fetch_user_agent(panel, ua: str | None) -> None:
+    data = dict(panel.sub_settings) if isinstance(panel.sub_settings, dict) else {}
+    if ua:
+        data["fetch_user_agent"] = ua
+    else:
+        data.pop("fetch_user_agent", None)
+    panel.sub_settings = data or None
+
+
 def set_manual_sub_settings(panel, classic: str | None, json_prefix: str | None) -> None:
     """Ручной адрес; пустые значения снимают ручной режим (дальше работает автоматика)."""
+    ua = fetch_user_agent(panel)
     c, j = _clean_url_prefix(classic), _clean_url_prefix(json_prefix)
     if not c and not j:
-        panel.sub_settings = None
+        panel.sub_settings = {"fetch_user_agent": ua} if ua else None
         return
     panel.sub_settings = {"manual": True, "classic": c, "json": j,
-                          "checked_at": datetime.now(timezone.utc).isoformat(), "error": None}
+                          "checked_at": datetime.now(timezone.utc).isoformat(), "error": None,
+                          **({"fetch_user_agent": ua} if ua else {})}
 
 
 def refresh_panel_sub_settings(db, registry, panel) -> dict:
@@ -121,6 +139,8 @@ def refresh_panel_sub_settings(db, registry, panel) -> dict:
             raise RuntimeError("провайдер не поддерживает чтение настроек подписки")
         prefixes = parse_sub_settings(getter(panel, auth), panel.base_url)
         data = {"manual": False, "classic": prefixes.classic, "json": prefixes.json, "checked_at": now, "error": None}
+        if current.get("fetch_user_agent"):
+            data["fetch_user_agent"] = current["fetch_user_agent"]
     except Exception as exc:  # noqa: BLE001 - недоступная панель не должна ломать задачу
         logger.warning("sub settings: panel %s: %s", panel.id, type(exc).__name__)
         data = {**current, "manual": False, "checked_at": now,

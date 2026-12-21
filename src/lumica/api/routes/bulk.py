@@ -20,6 +20,7 @@ from lumica.services.bulk.service import (
     get_or_create_token,
     BACKGROUND_BUDGET_SECONDS,
     has_bulk_sources,
+    probe_user_sources,
     public_budget_seconds,
     refresh_user_bulk,
     rotate_token,
@@ -237,6 +238,23 @@ def register_bulk_routes(app, deps):
                 "warnings": [w for w in (insecure_link_warning(url),) if w],
             }
         )
+
+    @app.post("/api/admin/users/<int:user_id>/bulk/probe")
+    def admin_user_bulk_probe(user_id: int):
+        """Одна кнопка вместо ручных curl: как панель отвечает Lumica при разных User-Agent."""
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        with session_factory() as db:
+            if db.query(User.id).filter(User.id == user_id).first() is None:
+                return jsonify({"ok": False, "error": "User not found"}), 404
+            report = probe_user_sources(db, user_id, **({"fetch_detailed": deps["probe_fetch"]} if deps.get("probe_fetch") else {}))
+            names = {p.id: p.name for p in db.query(Panel).all()}
+            db.commit()
+        for item in report:
+            item["server"] = names.get(item["server_id"]) or item["server_id"]
+        failed_at.pop(user_id, None)
+        return jsonify({"ok": True, "sources": report})
 
     @app.post("/api/admin/users/<int:user_id>/bulk/rotate")
     def admin_user_bulk_rotate(user_id: int):

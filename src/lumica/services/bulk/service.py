@@ -26,7 +26,7 @@ from lumica.services.bulk.builder import (
 )
 from lumica.services.bulk.normalize import parse_subscription_payload
 from lumica.services.bulk.redact import redact_url
-from lumica.services.panel_sub import sub_prefixes
+from lumica.services.panel_sub import fetch_user_agent, set_fetch_user_agent, sub_prefixes
 from lumica.services.subscription_links import build_subscription_urls, panel_root
 
 logger = logging.getLogger(__name__)
@@ -65,21 +65,24 @@ def _http_reason(response, url: str) -> str:
         return "HTTP-ошибка"
     reason = f"HTTP {code}"
     server = str(getattr(response, "headers", {}).get("Server", "") or "").strip()[:30]
-    if server:
-        reason += f" (Server: {server})"
+    reason += f" (Server: {server})" if server else " (заголовок Server не указан)"
     body = re.sub(r"<[^>]+>", " ", str(getattr(response, "text", "") or ""))
     body = " ".join(body.split())[:60]
     for part in [p for p in urlsplit(url).path.split("/") if len(p) >= 6]:
         body = body.replace(part, "***")
-    return f"{reason} «{body}»" if body else reason
+    return f"{reason} «{body}»" if body else f"{reason}, тело пустое"
 
 
 def fetch_subscription_detailed(
-    url: str, *, timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT)
+    url: str,
+    *,
+    timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT),
+    user_agent: str | None = None,
 ) -> tuple[list[str] | None, str]:
     """(ссылки | None, причина сбоя). Причина короткая и без секретов - её видит админ."""
     try:
-        response = requests.get(url, timeout=timeout, verify=_verify_tls())
+        kwargs = {"headers": {"User-Agent": user_agent}} if user_agent else {}
+        response = requests.get(url, timeout=timeout, verify=_verify_tls(), **kwargs)
         response.raise_for_status()
         links = parse_subscription_payload(response.text or "")
         return (links, "") if links else (None, "пустой ответ (в подписке нет ссылок)")
@@ -118,7 +121,7 @@ def _utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def _call_fetch(fetch, url: str, deadline: float | None) -> tuple[list[str] | None, str]:
+def _call_fetch(fetch, url: str, deadline: float | None, user_agent: str | None = None) -> tuple[list[str] | None, str]:
     """Один запрос -> (ссылки, причина сбоя). У настоящего загрузчика таймаут не больше
     оставшегося времени; у подменённого (тесты) причины нет."""
     if fetch is fetch_subscription_links:
@@ -126,7 +129,7 @@ def _call_fetch(fetch, url: str, deadline: float | None) -> tuple[list[str] | No
         if deadline is not None:
             remaining = max(0.5, deadline - time.monotonic())
             timeout = (min(FETCH_CONNECT_TIMEOUT, remaining), min(FETCH_READ_TIMEOUT, remaining))
-        links, reason = fetch_subscription_detailed(url, timeout=timeout)
+        links, reason = fetch_subscription_detailed(url, timeout=timeout, user_agent=user_agent)
         if links is None:
             logger.warning("bulk: source fetch failed for %s: %s", redact_url(url), reason)
         return links, reason
@@ -134,7 +137,7 @@ def _call_fetch(fetch, url: str, deadline: float | None) -> tuple[list[str] | No
     return links, "" if links else "нет данных"
 
 
-def _fetch_source(key, panel_id, candidates, hint, fetch, deadline) -> SourceSnapshot:
+def _fetch_source(key, panel_id, candidates, hint, ua, fetch, deadline) -> SourceSnapshot:
     """candidates - [(url, subId)]; hint - почему может быть 404 (показывается только при сбое)."""
     tried: list[str] = []
     reasons: list[str] = []
@@ -147,7 +150,7 @@ def _fetch_source(key, panel_id, candidates, hint, fetch, deadline) -> SourceSna
             out_of_time = True
             break
         tried.append(url)
-        got, reason = _call_fetch(fetch, url, deadline)
+        got, reason = _call_fetch(fetch, url, deadline, ua)
         if got:
             links, used, used_sid = got, url, sid
             break
@@ -180,12 +183,8 @@ def _interleave(lists: list[list[tuple[str, str]]]) -> list[tuple[str, str]]:
     return out
 
 
-def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget: float | None = None) -> list[SourceSnapshot]:
-    """По одному источнику на (панель, sub_id) активных VpnAccount пользователя.
-
-    Источники опрашиваются параллельно и укладываются в ``budget`` секунд (если задан).
-    Если на панели у клиента другой subId, чем сохранён в Lumica, пробуем оба; сработавший
-    subId (подтверждён рабочей ссылкой) записываем в аккаунт - ссылка исправляется сама."""
+def _build_plans(db, user_id: int):
+    """(план источников, аккаунты по ключу). План: (key, panel_id, [(url, subId)], подсказка, User-Agent)."""
     accounts = (
         db.query(VpnAccount)
         .filter(VpnAccount.user_id == user_id, VpnAccount.status == "active")
@@ -207,6 +206,7 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
         by_key[key] = [account]
         extra_roots: list[str] = []
         prefixes: list[str] = []
+        ua = None
         if panel_id:
             panel = db.query(Panel).filter(Panel.id == panel_id).first()
             root = panel_root(panel.base_url) if panel else None
@@ -214,6 +214,7 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
                 extra_roots.append(root)
             if panel is not None and sub_prefixes(panel).classic:
                 prefixes.append(sub_prefixes(panel).classic)
+            ua = fetch_user_agent(panel) if panel is not None else None
         facts = client_facts(db, panel_id, account.identifier)
         sids = [x for x in facts.sub_ids if x != sub_id] + [sub_id]      # отличающийся subId с панели - первым
         lists = [
@@ -221,7 +222,17 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
                 sid, meta.get("sub_url") if sid == sub_id else None, extra_roots=extra_roots, prefixes=prefixes)]
             for sid in sids
         ]
-        plans.append((key, panel_id, _interleave(lists), failure_hint(sub_id, facts)))
+        plans.append((key, panel_id, _interleave(lists), failure_hint(sub_id, facts), ua))
+    return plans, by_key
+
+
+def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget: float | None = None) -> list[SourceSnapshot]:
+    """По одному источнику на (панель, sub_id) активных VpnAccount пользователя.
+
+    Источники опрашиваются параллельно и укладываются в ``budget`` секунд (если задан).
+    Если на панели у клиента другой subId, чем сохранён в Lumica, пробуем оба; сработавший
+    subId (подтверждён рабочей ссылкой) записываем в аккаунт - ссылка исправляется сама."""
+    plans, by_key = _build_plans(db, user_id)
     if not plans:
         return []
     deadline = time.monotonic() + budget if budget else None
@@ -239,6 +250,59 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
                 logger.info("bulk: subId аккаунта %s исправлен по данным панели (подтверждён рабочей ссылкой)", account.id)
                 account.meta_json = {**meta, "sub_id": fixed}
     return results
+
+
+# Кем представляться панели при проверке: часть панелей/файрволов пускает только «похожие на приложение» запросы.
+PROBE_USER_AGENTS: tuple[tuple[str, str | None], ...] = (
+    ("как сейчас (python-requests)", None),
+    ("Mozilla/5.0", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
+    ("Happ", "Happ/2.15.0"),
+    ("v2rayN", "v2rayN/7.0.0"),
+)
+
+
+def probe_user_sources(db, user_id: int, fetch_detailed=None) -> list[dict]:
+    """Проверка источников клиента: первый адрес каждого источника пробуем с разными
+    User-Agent. Если «как сейчас» не работает, а другой вариант работает - запоминаем его
+    для панели (дальше Lumica обращается так). Секретные части адреса не показываются."""
+    fetch_detailed = fetch_detailed or fetch_subscription_detailed
+    plans, _ = _build_plans(db, user_id)
+    panels = {p.id: p for p in db.query(Panel).all()}
+
+    def run(plan_idx: int, variant_idx: int):
+        url = plans[plan_idx][2][0][0] if plans[plan_idx][2] else None
+        name, ua = PROBE_USER_AGENTS[variant_idx]
+        if not url:
+            return plan_idx, variant_idx, name, None, "адрес неизвестен", 0
+        started = time.monotonic()
+        links, reason = fetch_detailed(url, timeout=(FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT), user_agent=ua)
+        return plan_idx, variant_idx, name, links, reason, int((time.monotonic() - started) * 1000)
+
+    jobs = [(i, v) for i in range(len(plans)) for v in range(len(PROBE_USER_AGENTS))]
+    out: dict[int, list] = {i: [] for i in range(len(plans))}
+    if jobs:
+        with ThreadPoolExecutor(max_workers=min(8, len(jobs))) as pool:
+            for plan_idx, variant_idx, name, links, reason, ms in pool.map(lambda j: run(*j), jobs):
+                out[plan_idx].append({"variant": variant_idx, "name": name, "ok": bool(links),
+                                      "reason": "" if links else reason, "ms": ms})
+    report = []
+    for i, plan in enumerate(plans):
+        variants = sorted(out[i], key=lambda v: v["variant"])
+        adopted = None
+        panel = panels.get(plan[1])
+        if variants and not variants[0]["ok"] and panel is not None:
+            working = next((v for v in variants[1:] if v["ok"]), None)
+            if working is not None:
+                adopted = working["name"]
+                set_fetch_user_agent(panel, PROBE_USER_AGENTS[working["variant"]][1])
+        elif variants and variants[0]["ok"] and panel is not None and fetch_user_agent(panel):
+            set_fetch_user_agent(panel, None)       # без подмены всё работает - подмена не нужна
+        report.append({
+            "server_id": plan[1], "url": redact_url(plan[2][0][0]) if plan[2] else "",
+            "variants": [{k: v for k, v in item.items() if k != "variant"} for item in variants],
+            "adopted": adopted,
+        })
+    return report
 
 
 def _cache_rows(db, user_id: int) -> dict[str, BulkSourceCache]:

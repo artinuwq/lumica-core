@@ -39,12 +39,12 @@ def patch_get(monkeypatch, behaviour):
     (requests.exceptions.ConnectTimeout(), "таймаут соединения"),
     (requests.exceptions.ReadTimeout(), "таймаут ответа"),
     (requests.exceptions.ConnectionError(), "нет соединения"),
-    (Resp(status=404), "HTTP 404"),
-    (Resp(status=403), "HTTP 403"),
-    (Resp(text="404 page not found", status=404), "HTTP 404 «404 page not found»"),                 # ответил сам gin/3x-ui
+    (Resp(status=404), "HTTP 404 (заголовок Server не указан), тело пустое"),
+    (Resp(status=403), "HTTP 403 (заголовок Server не указан), тело пустое"),
+    (Resp(text="404 page not found", status=404), "HTTP 404 (заголовок Server не указан) «404 page not found»"),                 # ответил сам gin/3x-ui
     (Resp(text="<html><h1>404 Not Found</h1></html>", status=404, headers={"Server": "nginx"}),
      "HTTP 404 (Server: nginx) «404 Not Found»"),                                                      # ответил nginx
-    (Resp(text="Error!", status=400), "HTTP 400 «Error!»"),                                           # 3x-ui: клиент не найден
+    (Resp(text="Error!", status=400), "HTTP 400 (заголовок Server не указан) «Error!»"),                                           # 3x-ui: клиент не найден
     (Resp(text="<html>page</html>"), "пустой ответ (в подписке нет ссылок)"),
 ])
 def test_failure_reasons_are_readable(monkeypatch, behaviour, reason):

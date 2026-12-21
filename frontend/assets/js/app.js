@@ -56,6 +56,7 @@ const statusCard = document.getElementById("status-card");
             `${adminPanelsUrl}/${encodeURIComponent(panelId)}/sub-settings${suffix}`;
         const adminInboundDisplayNameUrl = (panelInboundId) => `${window.location.origin}/api/admin/inbounds/${panelInboundId}/display-name`;
         const adminUserBulkUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk`;
+        const adminUserBulkProbeUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/probe`;
         const adminUserBulkRotateUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/rotate`;
         const adminUserOverviewUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/overview`;
         const adminUserRoleUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/role`;
@@ -292,6 +293,7 @@ const statusCard = document.getElementById("status-card");
         const workBulkCopyBtnEl = document.getElementById("work-bulk-copy-btn");
         const workBulkXrayBtnEl = document.getElementById("work-bulk-xray-btn");
         const workBulkRotateBtnEl = document.getElementById("work-bulk-rotate-btn");
+        const workBulkProbeBtnEl = document.getElementById("work-bulk-probe-btn");
         const workBulkStatusEl = document.getElementById("work-bulk-status");
         const workSubNotesSaveBtnEl = document.getElementById("work-sub-notes-save-btn");
         const workSubNotesStatusEl = document.getElementById("work-sub-notes-status");
@@ -7855,6 +7857,42 @@ const statusCard = document.getElementById("status-card");
 
         workBulkCopyBtnEl?.addEventListener("click", () => copyWorkBulkLink("classic"));
         workBulkXrayBtnEl?.addEventListener("click", () => copyWorkBulkLink("xray"));
+        // Проверка источников: как панель отвечает Lumica при разных User-Agent (вместо ручных curl).
+        workBulkProbeBtnEl?.addEventListener("click", async () => {
+            const userId = Number(workState.selectedUserId || 0);
+            if (!userId) return;
+            workBulkProbeBtnEl.disabled = true;
+            setWorkBulkStatus("Проверяю источники… это может занять до 15 секунд.");
+            try {
+                const result = await postJson(adminUserBulkProbeUrl(userId), {});
+                const lines = [];
+                (Array.isArray(result?.sources) ? result.sources : []).forEach((src) => {
+                    lines.push(`${src.server || "Сервер"} (${src.url || "адрес неизвестен"})`);
+                    (Array.isArray(src.variants) ? src.variants : []).forEach((v) => {
+                        lines.push(`${v.ok ? "✅" : "❌"} ${v.name}: ${v.ok ? "ответил" : (v.reason || "нет ответа")}`);
+                    });
+                    if (src.adopted) {
+                        lines.push(`✅ Нашёл способ: теперь Lumica обращается к этому серверу как «${src.adopted}». Скопируй ссылку заново.`);
+                        resetWorkBulkCache();
+                    } else if ((src.variants || []).length && !src.variants.some((v) => v.ok)) {
+                        lines.push("Ни один вариант не сработал: панель не пускает Lumica (файрвол или неверный адрес).");
+                    }
+                });
+                setWorkBulkStatus(lines.join("\n") || "Источников нет: у клиента нет подключений со ссылкой подписки.", "success");
+            } catch (err) {
+                console.error("bulk probe error:", err);
+                const message = String(err?.message || "");
+                setWorkBulkStatus(
+                    /404|not found/i.test(message)
+                        ? "Сервер Lumica ещё не обновлён: перезапусти службу Lumica и нажми кнопку снова."
+                        : (message || "Не удалось выполнить проверку"),
+                    "error"
+                );
+            } finally {
+                workBulkProbeBtnEl.disabled = false;
+            }
+        });
+
         workBulkRotateBtnEl?.addEventListener("click", async () => {
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
