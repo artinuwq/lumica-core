@@ -2794,6 +2794,60 @@
             overflow-wrap: anywhere;
         }
 
+        /* Блок мульти-подписки */
+        .form-card.bulk-card {
+            border-color: rgba(127, 210, 255, 0.22);
+            background: linear-gradient(135deg, rgba(64, 224, 255, 0.09), rgba(122, 89, 255, 0.12)), rgba(14, 22, 42, 0.94);
+        }
+        .bulk-tools {
+            display: flex;
+            gap: 0.45rem;
+            margin-left: auto;
+        }
+        .bulk-tool {
+            display: inline-grid;
+            place-items: center;
+            width: 2.4rem;
+            height: 2.4rem;
+            padding: 0;
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            border-radius: 12px;
+            background: rgba(255, 255, 255, 0.06);
+            color: #cfe6ff;
+            cursor: pointer;
+        }
+        .bulk-tool-warn {
+            color: #ffd08a;
+        }
+        .bulk-tool:active {
+            transform: scale(0.94);
+        }
+        .bulk-tool:focus-visible {
+            outline: 2px solid #7fd2ff;
+            outline-offset: 2px;
+        }
+        .bulk-tool:disabled {
+            opacity: 0.45;
+            cursor: default;
+        }
+        .bulk-actions {
+            display: grid;
+            gap: 0.5rem;
+        }
+        .work-btn.bulk-copy {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 0.55rem;
+            width: 100%;
+            min-height: 2.9rem;
+        }
+        .work-btn.bulk-copy-main {
+            border-color: rgba(120, 190, 255, 0.55);
+            background: linear-gradient(135deg, rgba(64, 120, 255, 0.85), rgba(46, 196, 255, 0.7));
+            color: #fff;
+        }
+
         /* Кнопка «i» и всплывающая сводка */
         .info-head {
             position: relative;

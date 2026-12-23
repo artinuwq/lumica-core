@@ -766,18 +766,30 @@
                                 <button class="work-back-btn" data-work-back="work-client-page">← Назад</button>
                                 <div class="work-page-title">Подписки</div>
                             </div>
-                            <div class="form-card" id="work-bulk-card">
+                            <div class="form-card bulk-card" id="work-bulk-card">
                                 <div class="form-card-head info-head">
                                     <div class="form-card-title">Мульти-подписка</div>
                                     <button type="button" class="info-btn" aria-label="Что это" aria-expanded="false">i</button>
                                     <div class="info-popover hidden" role="note">Все серверы клиента в одной ссылке. Основной и запасные серверы выбирает Lumica.</div>
+                                    <div class="bulk-tools">
+                                        <button id="work-bulk-probe-btn" type="button" class="bulk-tool" aria-label="Проверить источники" title="Проверить источники">
+                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>
+                                        </button>
+                                        <button id="work-bulk-rotate-btn" type="button" class="bulk-tool bulk-tool-warn" aria-label="Перевыпустить ссылку" title="Перевыпустить ссылку">
+                                            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/></svg>
+                                        </button>
+                                    </div>
                                 </div>
-                                <div class="work-bind-actions work-bind-actions-auto">
-                                    <button id="work-bulk-copy-btn" type="button" class="work-btn work-btn-center">Копировать ссылку</button>
-                                    <button id="work-bulk-xray-btn" type="button" class="work-btn work-btn-center">Копировать для Xray-клиента</button>
+                                <div class="bulk-actions">
+                                    <button id="work-bulk-copy-btn" type="button" class="work-btn bulk-copy bulk-copy-main">
+                                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
+                                        <span>Копировать ссылку</span>
+                                    </button>
+                                    <button id="work-bulk-xray-btn" type="button" class="work-btn bulk-copy">
+                                        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></svg>
+                                        <span>Для Xray-клиента</span>
+                                    </button>
                                 </div>
-                                <button id="work-bulk-probe-btn" type="button" class="work-btn work-btn-ghost">Проверить источники</button>
-                                <button id="work-bulk-rotate-btn" type="button" class="work-btn work-btn-ghost">Перевыпустить ссылку</button>
                                 <div id="work-bulk-status" class="work-note work-bulk-status hidden"></div>
                             </div>
                             <div class="work-page-title">Связи</div>

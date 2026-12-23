@@ -897,7 +897,7 @@ const statusCard = document.getElementById("status-card");
                     await loadWorkClientsData();
                     renderRecipientList();
                 } else if (action === "sync-work-inbounds") {
-                    await postJson(adminSyncInboundsUrl);
+                    await withToast("Синхронизируем подключения…", "Подключения синхронизированы", () => postJson(adminSyncInboundsUrl));
                     const inboundsResp = await fetchJson(adminInboundsUrl, false);
                     workState.inbounds = Array.isArray(inboundsResp?.inbounds) ? inboundsResp.inbounds : [];
                     renderWorkInboundsManager();
@@ -1766,7 +1766,7 @@ const statusCard = document.getElementById("status-card");
                         const original = selectBtn.textContent;
                         try {
                             const groupKey = protocol === "vless" ? "vless" : "socks5";
-                            await postJson(vpnSelectServerUrl, { group_key: groupKey, member_id: Number(row.member_id) });
+                            await withToast("Переключаем сервер…", "Сервер выбран", () => postJson(vpnSelectServerUrl, { group_key: groupKey, member_id: Number(row.member_id) }));
                             const runtime = await loadRuntimeData();
                             renderDashboard(runtime);
                             renderConnectionsDetail(protocol);
@@ -2331,10 +2331,8 @@ const statusCard = document.getElementById("status-card");
             if (subscriptionConfirmBtnEl) {
                 subscriptionConfirmBtnEl.disabled = true;
             }
-            setSubscriptionBuilderStatus("Подтверждаем...", "");
             try {
-                await postJson(subscriptionConfirmUrl, { draft_id: draftId });
-                setSubscriptionBuilderStatus("Подписка создана", "success");
+                await withToast("Создаём подписку…", "Подписка создана", () => postJson(subscriptionConfirmUrl, { draft_id: draftId }));
                 const runtime = await loadRuntimeData();
                 renderDashboard(runtime);
             } catch (err) {
@@ -2707,9 +2705,8 @@ const statusCard = document.getElementById("status-card");
                 deleteBtn.addEventListener("click", async () => {
                     if (!window.confirm(`Удалить папку "${folder.name}"?`)) return;
                     try {
-                        await deleteJson(cloudDeleteNodeUrl(folder.node_id));
+                        await withToast("Удаляем папку…", "Папка удалена", () => deleteJson(cloudDeleteNodeUrl(folder.node_id)));
                         await loadCloudPath(cloudState.path);
-                        setCloudStatus(`Папка "${folder.name}" удалена`, "success");
                     } catch (err) {
                         console.error("delete folder error:", err);
                         setCloudStatus(err.message || "Не удалось удалить папку", "error");
@@ -2782,9 +2779,8 @@ const statusCard = document.getElementById("status-card");
                 deleteBtn.addEventListener("click", async () => {
                     if (!window.confirm(`Удалить файл "${fileNode?.name}"?`)) return;
                     try {
-                        await deleteJson(cloudDeleteNodeUrl(fileNode.node_id));
+                        await withToast("Удаляем файл…", "Файл удалён", () => deleteJson(cloudDeleteNodeUrl(fileNode.node_id)));
                         await loadCloudPath(cloudState.path);
-                        setCloudStatus(`Файл "${fileNode?.name}" удален`, "success");
                     } catch (err) {
                         console.error("delete file error:", err);
                         setCloudStatus(err.message || "Не удалось удалить файл", "error");
@@ -2875,10 +2871,10 @@ const statusCard = document.getElementById("status-card");
                 return;
             }
             try {
-                const result = await postJson(cloudMkdirUrl, {
+                const result = await withToast("Создаём папку…", "Папка готова", () => postJson(cloudMkdirUrl, {
                     parent_path: cloudState.path,
                     name,
-                });
+                }));
                 await loadCloudPath(cloudState.path);
                 setCloudStatus(
                     result?.existing ? `Папка "${name}" уже существует` : `Папка "${name}" создана`,
@@ -3408,27 +3404,48 @@ const statusCard = document.getElementById("status-card");
             box?.appendChild(toast);
             placeToasts();
             let details = "";
+            let detailsTitle = "Ошибка";
+            let hideTimer = 0;
             toast.addEventListener("click", () => {
-                if (!toast.classList.contains("error")) return;
+                if (!details) return;
+                window.clearTimeout(hideTimer);
                 toast.remove();
-                askCenterModal({ title: "Ошибка", text: details, rows: [[{ id: "ok", label: "Закрыть" }]] });
+                askCenterModal({ title: detailsTitle, text: details, rows: [[{ id: "ok", label: "Закрыть" }]] });
             });
             return {
-                success(message) {
-                    label.textContent = message;
+                /** more = { title, text }: подробности, которые откроются по нажатию. */
+                success(message, more) {
+                    details = more?.text || "";
+                    detailsTitle = more?.title || "";
+                    const duration = details ? TOAST_SUCCESS_MS * 2 : TOAST_SUCCESS_MS;
+                    label.textContent = details ? `${message}. Нажмите для подробностей` : message;
                     toast.className = "app-toast success";
                     const bar = document.createElement("span");
                     bar.className = "app-toast-bar";
-                    bar.style.animationDuration = `${TOAST_SUCCESS_MS}ms`;
+                    bar.style.animationDuration = `${duration}ms`;
                     toast.appendChild(bar);
-                    window.setTimeout(() => toast.remove(), TOAST_SUCCESS_MS);
+                    hideTimer = window.setTimeout(() => toast.remove(), duration);
                 },
-                error(message) {
+                error(message, summary = "Ошибка") {
                     details = message;
-                    label.textContent = "Ошибка — нажмите для подробностей";
+                    detailsTitle = summary;
+                    label.textContent = `${summary}. Нажмите для подробностей`;
                     toast.className = "app-toast error";
                 },
             };
+        }
+
+        /** Долгое действие со статусом в уведомлении. Ошибка пробрасывается дальше. */
+        async function withToast(pending, done, task) {
+            const toast = showToast(pending);
+            try {
+                const result = await task();
+                toast.success(done);
+                return result;
+            } catch (err) {
+                toast.error(err?.message || "Неизвестная ошибка");
+                throw err;
+            }
         }
 
         function renderWorkClientCards() {
@@ -3904,7 +3921,7 @@ const statusCard = document.getElementById("status-card");
             const reason = lastCenterModalInput.trim();
             workAppRejectBtnEl.disabled = true;
             try {
-                const result = await postJson(`${adminApplicationsUrl}/${application.id}/reject`, { reason });
+                const result = await withToast("Отклоняем заявку…", "Заявка отклонена", () => postJson(`${adminApplicationsUrl}/${application.id}/reject`, { reason }));
                 setApplicationMode(null);
                 switchWorkPage("work-applications-page");
                 setFormNote(
@@ -4060,12 +4077,10 @@ const statusCard = document.getElementById("status-card");
             if (raw === "") return setFormNote(statusEl, "Введите сумму расходов", "error");
             const button = finEl("fin-expenses-save");
             button.disabled = true;
-            setFormNote(statusEl, "Сохраняем…");
             try {
-                const result = await postJson(adminFinanceExpensesUrl, { amount: raw });
+                const result = await withToast("Сохраняем расходы…", "Расходы сохранены", () => postJson(adminFinanceExpensesUrl, { amount: raw }));
                 financeState.summary = result?.summary || financeState.summary;
                 renderFinance();
-                setFormNote(statusEl, "Сохранено", "success");
             } catch (err) {
                 console.error("save expenses error:", err);
                 setFormNote(statusEl, err?.message || "Не удалось сохранить", "error");
@@ -4300,9 +4315,8 @@ const statusCard = document.getElementById("status-card");
             if (choice !== "send") return;
             broadcastState.sending = true;
             workBroadcastSendEl.disabled = true;
-            setBroadcastStatus("Отправляем…");
             try {
-                const result = await postJson(adminBroadcastsUrl, { type, text, user_ids: ids });
+                const result = await withToast("Отправляем рассылку…", "Рассылка обработана", () => postJson(adminBroadcastsUrl, { type, text, user_ids: ids }));
                 renderBroadcastResult(result);
                 if (workBroadcastTextEl) workBroadcastTextEl.value = "";  // чтобы случайно не отправить повторно
                 setBroadcastStatus("");
@@ -5015,7 +5029,8 @@ const statusCard = document.getElementById("status-card");
         async function submitUserCreate() {
             if (!workUserCreateSubmitEl) return;
             workUserCreateSubmitEl.disabled = true;
-            setFormNote(workUserCreateStatusEl, "Сохраняем пользователя…");
+            setFormNote(workUserCreateStatusEl, "");
+            const toast = showToast("Сохраняем пользователя…");
             try {
                 const mode = String(workUserCreateModeEl?.value || "existing");
                 const type = String(workUserSubscriptionTypeEl?.value || "personal");
@@ -5092,9 +5107,12 @@ const statusCard = document.getElementById("status-card");
                     }
                     setApplicationMode(null);
                     switchWorkPage("work-applications-page");
-                    setFormNote(workApplicationsStatusEl, note, tone);
+                    if (tone === "error") toast.error(note);
+                    else toast.success(note);
                     return;
                 }
+                if (failures.length) toast.error(`Пользователь создан, но не всё применилось: ${failures.join("; ")}`);
+                else toast.success("Пользователь сохранён");
                 if (userId) await openWorkClientPage(userId);
                 if (failures.length) {
                     setFormNote(
@@ -5104,6 +5122,7 @@ const statusCard = document.getElementById("status-card");
                     );
                 }
             } catch (err) {
+                toast.error(err?.message || "Не удалось сохранить пользователя");
                 setFormNote(workUserCreateStatusEl, err?.message || "Не удалось сохранить пользователя", "error");
             } finally {
                 workUserCreateSubmitEl.disabled = false;
@@ -5333,7 +5352,6 @@ const statusCard = document.getElementById("status-card");
                 throw new Error("Введи название клиента");
             }
 
-            setInboundDetailAddStatus("Создаем клиента...");
             const result = await postJson(adminInboundClientsUrl(panelInboundRefId), { label });
             if (Array.isArray(result?.clients)) {
                 renderWorkInboundDetailClients(result.clients);
@@ -5354,9 +5372,9 @@ const statusCard = document.getElementById("status-card");
             const nextVisible = String(nextVisibleRaw) === "true";
 
             await runWorkAction("Toggle Inbound Visibility", async () => {
-                const result = await postJson(adminInboundVisibilityUrl(panelInboundRefId), {
+                const result = await withToast("Меняем видимость…", "Видимость изменена", () => postJson(adminInboundVisibilityUrl(panelInboundRefId), {
                     show_in_app: nextVisible,
-                });
+                }));
                 const updated = result?.inbound || null;
                 if (updated) {
                     workState.inbounds = workState.inbounds.map((row) =>
@@ -6069,7 +6087,8 @@ const statusCard = document.getElementById("status-card");
             if (!panelId) return;
             const buttons = [workPanelSubRefreshBtnEl, workPanelSubSaveBtnEl, workPanelSubResetBtnEl];
             buttons.forEach((btn) => { if (btn) btn.disabled = true; });
-            setWorkPanelSubStatus("Выполняю…");
+            setWorkPanelSubStatus("");
+            const toast = showToast("Обновляем настройки подписки…");
             try {
                 let info;
                 if (action === "refresh") {
@@ -6083,8 +6102,10 @@ const statusCard = document.getElementById("status-card");
                     });
                 }
                 renderWorkPanelSub(info);
+                toast.success("Настройки подписки обновлены");
             } catch (err) {
                 console.error("panel sub settings error:", err);
+                toast.error(err?.message || "Не удалось выполнить действие");
                 setWorkPanelSubStatus(err?.message || "Не удалось выполнить действие", "error");
             } finally {
                 buttons.forEach((btn) => { if (btn) btn.disabled = false; });
@@ -6199,11 +6220,10 @@ const statusCard = document.getElementById("status-card");
                 return { canceled: true };
             }
 
-            setWorkPanelDetailStatus("Удаляем панель...");
             const deletedInboundIds = new Set(
                 getWorkPanelInbounds(panel.id).map((row) => String(row?.panel_inbound_ref_id || "").trim())
             );
-            const result = await postJson(adminPanelActionUrl(panel.id, "delete"), {});
+            const result = await withToast("Удаляем сервер…", "Сервер удалён", () => postJson(adminPanelActionUrl(panel.id, "delete"), {}));
 
             if (deletedInboundIds.has(String(workState.selectedInboundPanelId || "").trim())) {
                 clearWorkInboundDetail("Подключение удалено вместе с панелью.");
@@ -6211,7 +6231,6 @@ const statusCard = document.getElementById("status-card");
 
             workState.selectedPanelId = null;
             switchWorkPage("work-panels-page");
-            setWorkPanelStatus(`Панель "${panelName}" удалена`, "success");
             return result;
         }
 
@@ -6388,9 +6407,11 @@ const statusCard = document.getElementById("status-card");
                 removeBtn.addEventListener("click", async (event) => {
                     event.stopPropagation();
                     await runWorkAction("Delete Binding", async () => {
-                        for (const id of group.ids) {
-                            await postJson(adminUnbindClientUrl, { binding_id: id });
-                        }
+                        await withToast("Отвязываем подключение…", "Подключение отвязано", async () => {
+                            for (const id of group.ids) {
+                                await postJson(adminUnbindClientUrl, { binding_id: id });
+                            }
+                        });
                         await loadSelectedUserBindings();
                         await loadSelectedUserOverview();
                         return { deleted: group.ids };
@@ -7057,9 +7078,9 @@ const statusCard = document.getElementById("status-card");
             if (!panelInboundRefId) return;
             workInboundDisplaySaveBtnEl.disabled = true;
             try {
-                const result = await postJson(adminInboundDisplayNameUrl(panelInboundRefId), {
+                const result = await withToast("Сохраняем название…", "Название сохранено", () => postJson(adminInboundDisplayNameUrl(panelInboundRefId), {
                     display_name: String(workInboundDisplayNameEl?.value || "").trim(),
-                });
+                }));
                 workState.inbounds = workState.inbounds.map((row) =>
                     String(row?.panel_inbound_ref_id) === String(panelInboundRefId)
                         ? { ...row, display_name: result?.display_name || null, public_name: result?.public_name || "" }
@@ -7087,7 +7108,7 @@ const statusCard = document.getElementById("status-card");
         workInboundDetailAddClientBtnEl?.addEventListener("click", async () => {
             await runWorkAction("Add Inbound Client", async () => {
                 try {
-                    await createWorkInboundClient();
+                    await withToast("Создаём клиента…", "Клиент создан", () => createWorkInboundClient());
                 } catch (err) {
                     setInboundDetailAddStatus(err?.message || "Не удалось добавить клиента", "error");
                     throw err;
@@ -7196,17 +7217,19 @@ const statusCard = document.getElementById("status-card");
         }
 
         /** Выполняет действие над выбранным клиентом: блокирует повторные нажатия, показывает результат. */
-        async function runWorkClientAction(action, { successText = "", errorText = "Не удалось выполнить действие", closeSheets = true } = {}) {
+        async function runWorkClientAction(action, { pendingText = "Выполняем…", successText = "", errorText = "Не удалось выполнить действие", closeSheets = true } = {}) {
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return false;
             setWorkClientActionStatus("");
+            const toast = showToast(pendingText);
             try {
                 await action(userId);
                 if (closeSheets) closeWorkSheets();
-                setWorkClientActionStatus(successText, "success");
+                toast.success(successText || "Готово");
                 return true;
             } catch (err) {
                 console.error("client action error:", err);
+                toast.error(err?.message || errorText);
                 setWorkClientActionStatus(err?.message || errorText, "error");
                 return false;
             }
@@ -7249,7 +7272,7 @@ const statusCard = document.getElementById("status-card");
             await runWorkClientAction(async (userId) => {
                 const result = await postJson(adminUserSubscriptionUrl(userId), { status });
                 renderWorkClientOverview(result?.overview || null);
-            }, { successText: `Статус подписки: ${label}`, errorText: "Не удалось сменить статус" });
+            }, { pendingText: "Меняем статус подписки…", successText: `Статус подписки: ${label}`, errorText: "Не удалось сменить статус" });
         });
 
         async function toggleWorkClientFreeze() {
@@ -7264,7 +7287,7 @@ const statusCard = document.getElementById("status-card");
                     throw new Error(`Обновлено не всё: ${failures.length} подключений не изменены.`);
                 }
             }, {
-                successText: frozen ? "Пользователь разморожен" : "Подписки пользователя заморожены",
+                pendingText: "Меняем состояние пользователя…", successText: frozen ? "Пользователь разморожен" : "Подписки пользователя заморожены",
                 errorText: "Не удалось изменить состояние пользователя",
             });
         }
@@ -7277,7 +7300,7 @@ const statusCard = document.getElementById("status-card");
                 await deleteJson(`${adminGroupsUrl}/${group.id}/members/${userId}`);
                 await loadSelectedUserOverview();
                 await loadWorkClientsData();
-            }, { successText: "Пользователь удалён из группы", errorText: "Не удалось удалить из группы" });
+            }, { pendingText: "Удаляем из группы…", successText: "Пользователь удалён из группы", errorText: "Не удалось удалить из группы" });
         });
 
         workClientManualExtendBtnEl?.addEventListener("click", async () => {
@@ -7288,7 +7311,7 @@ const statusCard = document.getElementById("status-card");
                 await runWorkClientAction(async (userId) => {
                     await postJson(`${adminUsersUrl}/${userId}/manual-extend`, { confirmed: true, months: 1 });
                     await loadSelectedUserOverview();
-                }, { successText: "Подписка продлена на месяц", errorText: "Не удалось продлить подписку" });
+                }, { pendingText: "Продлеваем подписку…", successText: "Подписка продлена на месяц", errorText: "Не удалось продлить подписку" });
             } finally {
                 workClientManualExtendBtnEl.disabled = false;
             }
@@ -7345,10 +7368,10 @@ const statusCard = document.getElementById("status-card");
             try {
                 const count = Number(workVerifyCountEl?.value || 1) || 1;
                 const length = Number(workVerifyLengthEl?.value || 5) || 5;
-                const payload = await postJson(`${window.location.origin}/api/admin/verification-codes`, {
+                const payload = await withToast("Генерируем коды…", "Коды готовы", () => postJson(`${window.location.origin}/api/admin/verification-codes`, {
                     count,
                     length,
-                });
+                }));
                 const codes = Array.isArray(payload?.codes) ? payload.codes : [];
                 if (workVerifyStatusEl) {
                     workVerifyStatusEl.textContent = codes.length ? `Сгенерировано: ${codes.length}` : "Коды не получены";
@@ -7407,7 +7430,7 @@ const statusCard = document.getElementById("status-card");
             const baseText = profileReferralApplyEl.textContent;
             profileReferralApplyEl.textContent = "Проверяем...";
             try {
-                await postJson(`${window.location.origin}/api/verify`, { code });
+                await withToast("Проверяем код…", "Доступ расширен", () => postJson(`${window.location.origin}/api/verify`, { code }));
                 profileReferralStatusTitleEl.textContent = "Готово";
                 profileReferralStatusEl.textContent = "Доступ расширен";
                 profileReferralStatusCardEl?.classList.remove("hidden");
@@ -7447,8 +7470,7 @@ const statusCard = document.getElementById("status-card");
 
         workSettingsSaveBtnEl?.addEventListener("click", async () => {
             try {
-                await saveWorkSystemSettings();
-                setWorkSettingsStatus("Настройки сохранены", "success");
+                await withToast("Сохраняем настройки…", "Настройки сохранены", () => saveWorkSystemSettings());
             } catch (err) {
                 console.error("save system settings error:", err);
                 setWorkSettingsStatus(err?.message || "Не удалось сохранить настройки", "error");
@@ -7457,8 +7479,7 @@ const statusCard = document.getElementById("status-card");
 
         workPanelTestBtnEl?.addEventListener("click", async () => {
             try {
-                setWorkPanelStatus("Проверяем подключение...");
-                const result = await testWorkPanelConnection();
+                const result = await withToast("Проверяем подключение…", "Подключение успешно", () => testWorkPanelConnection());
                 const inboundsCount = Number(result?.result?.inbounds_count || 0);
                 setWorkPanelStatus(`Подключение успешно. inbound: ${inboundsCount}`, "success");
             } catch (err) {
@@ -7469,9 +7490,7 @@ const statusCard = document.getElementById("status-card");
 
         workPanelSaveBtnEl?.addEventListener("click", async () => {
             try {
-                setWorkPanelStatus("Сохраняем панель...");
-                await saveWorkPanel();
-                setWorkPanelStatus("Панель сохранена", "success");
+                await withToast("Сохраняем сервер…", "Сервер сохранён", () => saveWorkPanel());
             } catch (err) {
                 console.error("save panel error:", err);
                 setWorkPanelStatus(err?.message || "Не удалось сохранить панель", "error");
@@ -7486,9 +7505,7 @@ const statusCard = document.getElementById("status-card");
                 if (!panel) {
                     throw new Error("Панель не найдена");
                 }
-                setWorkPanelDetailStatus(panel?.is_active ? "Деактивируем панель..." : "Активируем панель...");
-                await toggleWorkPanelActive(panel);
-                setWorkPanelDetailStatus("Статус панели обновлен", "success");
+                await withToast("Меняем статус сервера…", "Статус сервера обновлён", () => toggleWorkPanelActive(panel));
             } catch (err) {
                 console.error("toggle panel active error:", err);
                 setWorkPanelDetailStatus(err?.message || "Не удалось изменить статус панели", "error");
@@ -7503,9 +7520,7 @@ const statusCard = document.getElementById("status-card");
                 if (!panel) {
                     throw new Error("Панель не найдена");
                 }
-                setWorkPanelDetailStatus("Синхронизируем...");
-                await syncWorkPanel(panel);
-                setWorkPanelDetailStatus("Синхронизация завершена", "success");
+                await withToast("Синхронизируем сервер…", "Синхронизация завершена", () => syncWorkPanel(panel));
             } catch (err) {
                 console.error("sync panel error:", err);
                 setWorkPanelDetailStatus(err?.message || "Не удалось синхронизировать панель", "error");
@@ -7528,8 +7543,7 @@ const statusCard = document.getElementById("status-card");
             const panelId = String(workPanelDetailTestBtnEl.dataset.panelId || "").trim();
             if (!panelId) return;
             try {
-                setWorkPanelDetailStatus("Проверяем доступ...");
-                const result = await testWorkPanelDetailConnection(panelId);
+                const result = await withToast("Проверяем доступ…", "Доступ подтверждён", () => testWorkPanelDetailConnection(panelId));
                 const inboundsCount = Number(result?.result?.inbounds_count || 0);
                 setWorkPanelDetailStatus(`Доступ подтвержден. inbound: ${inboundsCount}`, "success");
             } catch (err) {
@@ -7542,9 +7556,7 @@ const statusCard = document.getElementById("status-card");
             const panelId = String(workPanelDetailSaveBtnEl.dataset.panelId || "").trim();
             if (!panelId) return;
             try {
-                setWorkPanelDetailStatus("Сохраняем настройки доступа...");
-                await saveWorkPanelDetailAccess(panelId);
-                setWorkPanelDetailStatus("Настройки доступа сохранены", "success");
+                await withToast("Сохраняем доступ…", "Настройки доступа сохранены", () => saveWorkPanelDetailAccess(panelId));
             } catch (err) {
                 console.error("save panel detail access error:", err);
                 setWorkPanelDetailStatus(err?.message || "Не удалось сохранить настройки доступа", "error");
@@ -7668,19 +7680,13 @@ const statusCard = document.getElementById("status-card");
 
                 let result;
                 try {
-                    result = await postJson(adminUserSubscriptionByTelegramUrl, payload);
+                    result = await withToast("Сохраняем подписку…", "Подписка сохранена", () => postJson(adminUserSubscriptionByTelegramUrl, payload));
                 } catch (err) {
                     setPendingSubscriptionStatus(err?.message || "Не удалось сохранить подписку.", "error");
                     throw err;
                 }
                 renderPendingSubscriptionOverview(result?.overview || null);
                 upsertWorkUserFromOverview(result?.overview || null);
-                setPendingSubscriptionStatus(
-                    result?.created_user
-                        ? "Подписка сохранена. Пользователь создан."
-                        : "Подписка сохранена.",
-                    "success"
-                );
                 return result;
             });
         });
@@ -7695,10 +7701,11 @@ const statusCard = document.getElementById("status-card");
             try {
                 const picked = await pickServerBinding();
                 if (!picked) return;
-                await postBinding(userId, picked);
-                await loadSelectedUserBindings();
-                await loadSelectedUserOverview();
-                setFormNote(workBindStatusEl, "Подключение привязано", "success");
+                await withToast("Привязываем подключение…", "Подключение привязано", async () => {
+                    await postBinding(userId, picked);
+                    await loadSelectedUserBindings();
+                    await loadSelectedUserOverview();
+                });
             } catch (err) {
                 setFormNote(workBindStatusEl, err?.message || "Не удалось привязать подключение", "error");
             }
@@ -7726,7 +7733,7 @@ const statusCard = document.getElementById("status-card");
                     sub_id: client.sub_id,
                 };
 
-                const result = await postJson(adminPendingBindingsUrl, payload);
+                const result = await withToast("Привязываем подключение…", "Подключение привязано", () => postJson(adminPendingBindingsUrl, payload));
                 await loadPendingBindings(telegramId);
                 return result;
             });
@@ -7743,8 +7750,7 @@ const statusCard = document.getElementById("status-card");
                 return;
             }
             try {
-                setWorkClientRoleStatus("Сохраняем роль...");
-                const result = await postJson(adminUserRoleUrl(workState.selectedUserId), { role: nextRole });
+                const result = await withToast("Сохраняем роль…", "Роль обновлена", () => postJson(adminUserRoleUrl(workState.selectedUserId), { role: nextRole }));
                 const updatedRole = String(result?.user?.role || nextRole).trim().toLowerCase();
                 workState.users = workState.users.map((user) =>
                     String(user.id) === String(workState.selectedUserId)
@@ -7760,7 +7766,6 @@ const statusCard = document.getElementById("status-card");
                 if (workClientRoleSelectEl) {
                     workClientRoleSelectEl.value = updatedRole || "user";
                 }
-                setWorkClientRoleStatus("Роль обновлена", "success");
             } catch (err) {
                 console.error("save client role error:", err);
                 setWorkClientRoleStatus(err?.message || "Не удалось обновить роль", "error");
@@ -7779,7 +7784,7 @@ const statusCard = document.getElementById("status-card");
                     billing_details: workSubBillingDetailsEl?.value?.trim() || null,
                 });
                 renderWorkClientOverview(result?.overview || null);
-            }, { successText: "Цена и реквизиты сохранены", errorText: "Не удалось сохранить" });
+            }, { pendingText: "Сохраняем цену и реквизиты…", successText: "Цена и реквизиты сохранены", errorText: "Не удалось сохранить" });
         });
 
         workSubTypeSaveBtnEl?.addEventListener("click", async () => {
@@ -7793,7 +7798,7 @@ const statusCard = document.getElementById("status-card");
                 const result = await postJson(adminUserSubscriptionUrl(userId), payload);
                 renderWorkClientOverview(result?.overview || null);
                 await loadWorkClientsData();
-            }, { successText: "Тип подписки сохранён", errorText: "Не удалось сохранить тип подписки" });
+            }, { pendingText: "Сохраняем тип подписки…", successText: "Тип подписки сохранён", errorText: "Не удалось сохранить тип подписки" });
         });
 
         // ---- «Изменить идентификацию»: ник, username, Telegram ID и удаление клиента
@@ -7816,16 +7821,14 @@ const statusCard = document.getElementById("status-card");
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
             workClientIdentitySaveEl.disabled = true;
-            setWorkIdentityStatus("Сохраняем…");
             try {
-                const result = await postJson(`${adminUsersUrl}/${userId}/identity`, {
+                const result = await withToast("Сохраняем данные клиента…", "Данные сохранены", () => postJson(`${adminUsersUrl}/${userId}/identity`, {
                     name: workClientIdentityNameEl?.value?.trim() || "",
                     username: workClientIdentityUsernameEl?.value?.trim() || "",
                     telegram_id: workClientIdentityTelegramIdEl?.value?.trim() || "",
-                });
+                }));
                 renderWorkClientOverview(result?.overview || null);
                 await loadWorkClientsData();
-                setWorkIdentityStatus("Сохранено", "success");
             } catch (err) {
                 console.error("save identity error:", err);
                 setWorkIdentityStatus(err?.message || "Не удалось сохранить", "error");
@@ -7990,16 +7993,24 @@ const statusCard = document.getElementById("status-card");
 
         workBulkCopyBtnEl?.addEventListener("click", () => copyWorkBulkLink("classic"));
         workBulkXrayBtnEl?.addEventListener("click", () => copyWorkBulkLink("xray"));
+        // Пока идёт проверка или перевыпуск, оба значка заблокированы.
+        function setWorkBulkToolsBusy(busy) {
+            if (workBulkProbeBtnEl) workBulkProbeBtnEl.disabled = busy;
+            if (workBulkRotateBtnEl) workBulkRotateBtnEl.disabled = busy;
+        }
+
         // Проверка источников: как панель отвечает Lumica при разных User-Agent (вместо ручных curl).
         workBulkProbeBtnEl?.addEventListener("click", async () => {
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
-            workBulkProbeBtnEl.disabled = true;
-            setWorkBulkStatus("Проверяю источники… это может занять до 15 секунд.");
+            setWorkBulkToolsBusy(true);
+            setWorkBulkStatus("");
+            const toast = showToast("Проверяем источники… до 15 секунд");
             try {
                 const result = await postJson(adminUserBulkProbeUrl(userId), {});
                 const lines = [];
-                (Array.isArray(result?.sources) ? result.sources : []).forEach((src) => {
+                const sources = Array.isArray(result?.sources) ? result.sources : [];
+                sources.forEach((src) => {
                     lines.push(`${src.server || "Сервер"} (${src.url || "адрес неизвестен"})`);
                     (Array.isArray(src.variants) ? src.variants : []).forEach((v) => {
                         lines.push(`${v.ok ? "✅" : "❌"} ${v.name}: ${v.ok ? "ответил" : (v.reason || "нет ответа")}`);
@@ -8011,18 +8022,30 @@ const statusCard = document.getElementById("status-card");
                         lines.push("Ни один вариант не сработал: панель не пускает Lumica (файрвол или неверный адрес).");
                     }
                 });
-                setWorkBulkStatus(lines.join("\n") || "Источников нет: у клиента нет подключений со ссылкой подписки.", "success");
+                const failed = sources.filter((src) => !src.adopted && !(src.variants || []).some((v) => v.ok)).length;
+                const report = lines.join("\n");
+                if (!sources.length) {
+                    toast.success("Источников нет: у клиента нет подключений со ссылкой подписки");
+                } else if (failed) {
+                    toast.error(report, `Не отвечают источники: ${failed} из ${sources.length}`);
+                } else {
+                    const adopted = sources.some((src) => src.adopted);
+                    toast.success(
+                        adopted ? "Нашли рабочий способ, скопируйте ссылку заново" : "Источники отвечают",
+                        { title: "Проверка источников", text: report }
+                    );
+                }
             } catch (err) {
                 console.error("bulk probe error:", err);
                 const message = String(err?.message || "");
-                setWorkBulkStatus(
+                toast.error(
                     /404|not found/i.test(message)
                         ? "Сервер Lumica ещё не обновлён: перезапусти службу Lumica и нажми кнопку снова."
                         : (message || "Не удалось выполнить проверку"),
-                    "error"
+                    "Проверка не удалась"
                 );
             } finally {
-                workBulkProbeBtnEl.disabled = false;
+                setWorkBulkToolsBusy(false);
             }
         });
 
@@ -8030,16 +8053,18 @@ const statusCard = document.getElementById("status-card");
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
             if (!window.confirm("Перевыпустить ссылку? Старая перестанет работать у клиента.")) return;
-            workBulkRotateBtnEl.disabled = true;
+            setWorkBulkToolsBusy(true);
+            setWorkBulkStatus("");
+            const toast = showToast("Перевыпускаем ссылку…");
             try {
                 await postJson(adminUserBulkRotateUrl(userId), {});
                 resetWorkBulkCache();
-                setWorkBulkStatus("Ссылка перевыпущена. Старая больше не работает. Нажми «Копировать», чтобы получить новую.", "success");
+                toast.success("Ссылка перевыпущена, скопируйте новую");
             } catch (err) {
                 console.error("bulk rotate error:", err);
-                setWorkBulkStatus(err?.message || "Не удалось перевыпустить ссылку", "error");
+                toast.error(err?.message || "Неизвестная ошибка", "Не удалось перевыпустить ссылку");
             } finally {
-                workBulkRotateBtnEl.disabled = false;
+                setWorkBulkToolsBusy(false);
             }
         });
 
@@ -8065,11 +8090,10 @@ const statusCard = document.getElementById("status-card");
             }
             workSubNotesSaveBtnEl.disabled = true;
             try {
-                const result = await postJson(adminUserSubscriptionUrl(userId), {
+                const result = await withToast("Сохраняем заметку…", "Заметка сохранена", () => postJson(adminUserSubscriptionUrl(userId), {
                     notes: workSubNotesEl?.value?.trim() || null,
-                });
+                }));
                 renderWorkClientOverview(result?.overview || null);
-                setWorkSubNotesStatus("Сохранено", "success");
             } catch (err) {
                 console.error("save notes error:", err);
                 setWorkSubNotesStatus(err?.message || "Не удалось сохранить", "error");
@@ -8087,7 +8111,7 @@ const statusCard = document.getElementById("status-card");
             await runWorkClientAction(async (userId) => {
                 const result = await postJson(adminUserSubscriptionUrl(userId), { extend_months: months });
                 renderWorkClientOverview(result?.overview || null);
-            }, { successText: `Продлено: ${fmtMonthsText(months)}`, errorText: "Не удалось продлить подписку" });
+            }, { pendingText: "Продлеваем подписку…", successText: `Продлено: ${fmtMonthsText(months)}`, errorText: "Не удалось продлить подписку" });
         });
 
         workSubDateBtnEl?.addEventListener("click", async () => {
@@ -8101,7 +8125,7 @@ const statusCard = document.getElementById("status-card");
                 }
                 const result = await postJson(adminUserSubscriptionUrl(userId), payload);
                 renderWorkClientOverview(result?.overview || null);
-            }, { successText: "Дата окончания подписки обновлена", errorText: "Не удалось установить дату" });
+            }, { pendingText: "Обновляем дату окончания…", successText: "Дата окончания подписки обновлена", errorText: "Не удалось установить дату" });
         });
 
         workSubExtendRangeEl?.addEventListener("input", () => {
