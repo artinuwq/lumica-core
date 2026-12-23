@@ -3432,19 +3432,21 @@ const statusCard = document.getElementById("status-card");
             title.textContent = user.name || user.username || `Клиент #${user.id}`;
             head.appendChild(title);
 
-            // Метки - эмодзи в строке имени, того же размера, что и сам текст.
+            // Метки - эмодзи у правого края карточки, того же размера, что и имя.
+            const marks = document.createElement("div");
+            marks.className = "work-client-card-marks";
             const addMark = ([emoji, label] = []) => {
                 if (!emoji) return;
                 const mark = document.createElement("span");
-                mark.className = "work-client-card-mark";
                 mark.textContent = emoji;
                 mark.title = label;
                 mark.setAttribute("role", "img");
                 mark.setAttribute("aria-label", label);
-                title.appendChild(mark);
+                marks.appendChild(mark);
             };
             addMark(SUBSCRIPTION_TYPE_MARKS[user.subscription_type]);
             addMark(SUBSCRIPTION_STATUS_MARKS[clientStatusKey(user)]);
+            head.appendChild(marks);
 
             const sub = document.createElement("div");
             sub.className = "work-client-card-sub";

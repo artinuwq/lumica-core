@@ -985,8 +985,10 @@
             font-weight: 700;
             color: #f3f7ff;
         }
-        .work-client-card-mark {
-            margin-left: 0.35rem;
+        .work-client-card-marks {
+            display: flex;
+            flex: none;
+            gap: 0.35rem;
         }
         .work-client-card-sub {
             margin-top: 0.2rem;
