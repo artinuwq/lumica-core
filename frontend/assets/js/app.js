@@ -3362,6 +3362,50 @@ const statusCard = document.getElementById("status-card");
             workSubExtendValueEl.textContent = fmtMonthsText(value);
         }
 
+        // Удаляемые сейчас клиенты: в списке их уже не показываем.
+        const deletingUserIds = new Set();
+
+        const TOAST_SUCCESS_MS = 3500;
+
+        /** Уведомление над нижним меню: сначала ход операции, потом success() или error().
+         * После успеха полоска снизу заполняется и уведомление исчезает; ошибка остаётся,
+         * пока по ней не нажмут (открывается окно с подробностями). */
+        function showToast(text) {
+            const box = document.getElementById("app-toasts");
+            const toast = document.createElement("button");
+            toast.type = "button";
+            toast.className = "app-toast loading";
+            const icon = document.createElement("span");
+            icon.className = "app-toast-icon";
+            icon.setAttribute("aria-hidden", "true");
+            const label = document.createElement("span");
+            label.textContent = text;
+            toast.append(icon, label);
+            box?.appendChild(toast);
+            let details = "";
+            toast.addEventListener("click", () => {
+                if (!toast.classList.contains("error")) return;
+                toast.remove();
+                askCenterModal({ title: "Ошибка", text: details, rows: [[{ id: "ok", label: "Закрыть" }]] });
+            });
+            return {
+                success(message) {
+                    label.textContent = message;
+                    toast.className = "app-toast success";
+                    const bar = document.createElement("span");
+                    bar.className = "app-toast-bar";
+                    bar.style.animationDuration = `${TOAST_SUCCESS_MS}ms`;
+                    toast.appendChild(bar);
+                    window.setTimeout(() => toast.remove(), TOAST_SUCCESS_MS);
+                },
+                error(message) {
+                    details = message;
+                    label.textContent = "Ошибка — нажмите для подробностей";
+                    toast.className = "app-toast error";
+                },
+            };
+        }
+
         function renderWorkClientCards() {
             if (!workClientCardsEl) return;
             workClientCardsEl.innerHTML = "";
@@ -3384,7 +3428,7 @@ const statusCard = document.getElementById("status-card");
                     return [name, username, telegramId, id].some((value) => value.includes(query));
                 })
                 : workState.users;
-            const filtered = searched.filter((user) => clientMatchesFilters(user));
+            const filtered = searched.filter((user) => !deletingUserIds.has(Number(user.id)) && clientMatchesFilters(user));
             updateClientFilterSummary(filtered.length, workState.users.length);
 
             if (!filtered.length) {
@@ -6558,13 +6602,14 @@ const statusCard = document.getElementById("status-card");
         }
 
         async function refreshInboundClientsFromPanel() {
-            await postJson(adminSyncInboundsUrl);
+            const sync = await postJson(adminSyncInboundsUrl);
             const inboundsResp = await fetchJson(adminInboundsUrl, false);
             workState.inbounds = Array.isArray(inboundsResp?.inbounds) ? inboundsResp.inbounds : [];
             renderWorkInboundsManager();
             renderWorkInboundSelectOptions();
             renderWorkPendingInboundSelectOptions();
-            return { inbounds: workState.inbounds.length };
+            const failed = (Array.isArray(sync?.panels) ? sync.panels : []).filter((panel) => !panel.ok);
+            return { inbounds: workState.inbounds.length, failed };
         }
 
 
@@ -7493,14 +7538,21 @@ const statusCard = document.getElementById("status-card");
         });
 
         workRefreshInboundClientsBtnEl?.addEventListener("click", async () => {
-            setFormNote(workBindStatusEl, "Обновляем список с серверов…");
+            setFormNote(workBindStatusEl, "");
             workRefreshInboundClientsBtnEl.disabled = true;
             workRefreshInboundClientsBtnEl.classList.add("spinning");
+            const toast = showToast("Обновляем список с серверов…");
             try {
                 const result = await refreshInboundClientsFromPanel();
-                setFormNote(workBindStatusEl, `Список обновлён. Подключений: ${result.inbounds}`, "success");
+                const done = `Список обновлён. Подключений: ${result.inbounds}`;
+                if (result.failed.length) {
+                    const lines = result.failed.map((panel) => `${panel.name}: ${panel.error || "ошибка"}`);
+                    toast.error(`${done}\nНе ответили серверы:\n${lines.join("\n")}`);
+                } else {
+                    toast.success(done);
+                }
             } catch (err) {
-                setFormNote(workBindStatusEl, err?.message || "Не удалось обновить список", "error");
+                toast.error(err?.message || "Не удалось обновить список");
             } finally {
                 workRefreshInboundClientsBtnEl.disabled = false;
                 workRefreshInboundClientsBtnEl.classList.remove("spinning");
@@ -7764,19 +7816,27 @@ const statusCard = document.getElementById("status-card");
             const label = user.name || (user.username ? `@${user.username}` : `#${userId}`);
             if (!window.confirm(`Удалить клиента «${label}» полностью? Это нельзя отменить.`)) return;
             if (!window.confirm("Точно удалить? Подписки и платежи клиента тоже будут стёрты.")) return;
-            workClientIdentityDeleteEl.disabled = true;
+            // Сразу уходим к списку клиентов, удаление идёт в фоне.
+            const toast = showToast("Удаление пользователя…");
+            deletingUserIds.add(userId);
+            closeWorkSheets();
+            workState.selectedUserId = null;
+            switchWorkPage("work-clients-page");
+            renderWorkClientCards();
             try {
                 await deleteJson(`${adminUsersUrl}/${userId}`);
-                closeWorkSheets();
-                workState.selectedUserId = null;
-                switchWorkPage("work-clients-page");
-                await loadWorkClientsData();
+                toast.success("Пользователь удалён");
             } catch (err) {
                 console.error("delete user error:", err);
-                setWorkIdentityStatus(err?.message || "Не удалось удалить клиента", "error");
-            } finally {
-                workClientIdentityDeleteEl.disabled = false;
+                deletingUserIds.delete(userId);
+                toast.error(`Не удалось удалить клиента «${label}».\n${err?.message || "Неизвестная ошибка"}`);
             }
+            try {
+                await loadWorkClientsData();
+            } catch (err) {
+                console.error("reload clients error:", err);
+            }
+            renderWorkClientCards();
         });
 
         workSubTypeChipsEl?.addEventListener("click", (event) => {
