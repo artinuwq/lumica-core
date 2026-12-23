@@ -4765,7 +4765,7 @@ const statusCard = document.getElementById("status-card");
                     })),
                     panelError
                         ? `Не удалось получить клиентов с сервера: ${panelError.error || "ошибка"}`
-                        : (rows.length ? "" : "На этом сервере нет клиентов. Попробуй «Обновить список с серверов»."),
+                        : (rows.length ? "" : "На этом сервере нет клиентов. Попробуй кнопку обновления в блоке «Привязать подписку»."),
                 );
             }).catch((err) => {
                 console.error("load panel clients error:", err);
@@ -6276,93 +6276,60 @@ const statusCard = document.getElementById("status-card");
                 return;
             }
 
+            // Одна карточка на клиента сервера, даже если он привязан к нескольким подключениям.
             const groups = new Map();
             bindings.forEach((binding) => {
-                const inboundId = binding.panel_inbound_id ?? "—";
-                const connectionName = (binding.inbound_remark || "").trim() || `Inbound ${inboundId}`;
-                const inboundRefId = binding.panel_inbound_ref_id ?? "—";
                 const panelName = String(binding.panel_name || "").trim() || "—";
-                const key = `${panelName}::${inboundRefId}::${connectionName}`;
-                if (!groups.has(key)) {
-                    groups.set(key, {
-                        connectionName,
-                        panelName,
-                        clients: [],
-                        statuses: [],
-                        latestUpdated: null,
-                    });
-                }
-                const group = groups.get(key);
                 const label = String(binding.label || binding.identifier || "—").trim() || "—";
-                const status = String(binding.status || "—").trim() || "—";
-                group.clients.push({
-                    id: binding.id,
-                    label,
-                });
-                if (!group.statuses.includes(status)) group.statuses.push(status);
-
-                const updated = binding.updated_at ? new Date(binding.updated_at) : null;
-                if (updated && !Number.isNaN(updated.getTime())) {
-                    if (!group.latestUpdated || updated > group.latestUpdated) {
-                        group.latestUpdated = updated;
-                    }
-                }
+                const key = `${panelName}::${label}`;
+                if (!groups.has(key)) groups.set(key, { panelName, label, ids: [], statuses: [] });
+                const group = groups.get(key);
+                group.ids.push(binding.id);
+                const status = String(binding.status || "").trim().toLowerCase();
+                if (status && !group.statuses.includes(status)) group.statuses.push(status);
             });
+
+            const makeRow = (textClass, text, side) => {
+                const row = document.createElement("div");
+                row.className = "work-bind-card-row";
+                const name = document.createElement("div");
+                name.className = textClass;
+                name.textContent = text;
+                row.append(name, side);
+                return row;
+            };
 
             groups.forEach((group) => {
                 const item = document.createElement("div");
                 item.className = "work-link-item";
 
-                const title = document.createElement("div");
-                title.className = "work-link-item-title";
-                title.textContent = group.connectionName;
-
-                const panelLine = document.createElement("div");
-                panelLine.className = "work-link-item-sub";
-                panelLine.textContent = `панель: ${group.panelName}`;
-
-                const statusLine = document.createElement("div");
-                statusLine.className = "work-link-item-sub";
-                statusLine.textContent = `status: ${group.statuses.join(" • ") || "—"}`;
-
-                const updatedLine = document.createElement("div");
-                updatedLine.className = "work-link-item-sub";
-                updatedLine.textContent = `обновлено: ${group.latestUpdated ? fmtDateTime(group.latestUpdated.toISOString()) : "—"}`;
-
-                const clientsWrap = document.createElement("div");
-                clientsWrap.className = "work-link-clients";
-                group.clients.forEach((client) => {
-                    const row = document.createElement("div");
-                    row.className = "work-link-client";
-
-                    const name = document.createElement("div");
-                    name.className = "work-link-client-name";
-                    name.textContent = client.label;
-
-                    const removeBtn = document.createElement("button");
-                    removeBtn.type = "button";
-                    removeBtn.className = "work-link-client-remove";
-                    removeBtn.textContent = "Удалить";
-                    removeBtn.addEventListener("click", async (event) => {
-                        event.stopPropagation();
-                        await runWorkAction("Delete Binding", async () => {
-                            await postJson(adminUnbindClientUrl, { binding_id: client.id });
-                            await loadSelectedUserBindings();
-                            await loadSelectedUserOverview();
-                            return { deleted: client.id };
-                        });
-                    });
-
-                    row.appendChild(name);
-                    row.appendChild(removeBtn);
-                    clientsWrap.appendChild(row);
+                const badges = document.createElement("div");
+                badges.className = "work-bind-badges";
+                group.statuses.forEach((status) => {
+                    const badge = document.createElement("span");
+                    badge.className = status === "active" ? "work-bind-badge active" : "work-bind-badge";
+                    badge.textContent = status.charAt(0).toUpperCase() + status.slice(1);
+                    badges.appendChild(badge);
                 });
 
-                item.appendChild(title);
-                item.appendChild(panelLine);
-                item.appendChild(statusLine);
-                item.appendChild(updatedLine);
-                item.appendChild(clientsWrap);
+                const removeBtn = document.createElement("button");
+                removeBtn.type = "button";
+                removeBtn.className = "work-link-client-remove";
+                removeBtn.textContent = "Удалить";
+                removeBtn.addEventListener("click", async (event) => {
+                    event.stopPropagation();
+                    await runWorkAction("Delete Binding", async () => {
+                        for (const id of group.ids) {
+                            await postJson(adminUnbindClientUrl, { binding_id: id });
+                        }
+                        await loadSelectedUserBindings();
+                        await loadSelectedUserOverview();
+                        return { deleted: group.ids };
+                    });
+                });
+
+                item.appendChild(makeRow("work-link-item-title work-bind-card-text", group.panelName, badges));
+                item.appendChild(makeRow("work-link-client-name", group.label, removeBtn));
                 workExistingLinksEl.appendChild(item);
             });
         }
@@ -7527,13 +7494,31 @@ const statusCard = document.getElementById("status-card");
 
         workRefreshInboundClientsBtnEl?.addEventListener("click", async () => {
             setFormNote(workBindStatusEl, "Обновляем список с серверов…");
+            workRefreshInboundClientsBtnEl.disabled = true;
+            workRefreshInboundClientsBtnEl.classList.add("spinning");
             try {
                 const result = await refreshInboundClientsFromPanel();
                 setFormNote(workBindStatusEl, `Список обновлён. Подключений: ${result.inbounds}`, "success");
             } catch (err) {
                 setFormNote(workBindStatusEl, err?.message || "Не удалось обновить список", "error");
+            } finally {
+                workRefreshInboundClientsBtnEl.disabled = false;
+                workRefreshInboundClientsBtnEl.classList.remove("spinning");
             }
         });
+
+        // Кнопка «i»: короткая сводка в окошке; нажатие в любом другом месте закрывает.
+        document.addEventListener("click", (event) => {
+            const button = event.target.closest?.(".info-btn");
+            const inside = event.target.closest?.(".info-popover");
+            document.querySelectorAll(".info-btn").forEach((item) => {
+                const popover = item.parentElement.querySelector(".info-popover");
+                if (!popover || (inside === popover)) return;
+                const open = item === button && popover.classList.contains("hidden");
+                popover.classList.toggle("hidden", !open);
+                item.setAttribute("aria-expanded", open ? "true" : "false");
+            });
+        }, true);
 
         workInboundSelectEl?.addEventListener("change", async () => {
             workState.clients = [];

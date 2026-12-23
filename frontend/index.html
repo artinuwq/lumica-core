@@ -767,8 +767,11 @@
                                 <div class="work-page-title">Подписки</div>
                             </div>
                             <div class="form-card" id="work-bulk-card">
-                                <div class="form-card-title">Мульти-подписка</div>
-                                <div class="work-note">Все серверы клиента в одной ссылке. Основной и запасные серверы выбирает Lumica.</div>
+                                <div class="form-card-head info-head">
+                                    <div class="form-card-title">Мульти-подписка</div>
+                                    <button type="button" class="info-btn" aria-label="Что это" aria-expanded="false">i</button>
+                                    <div class="info-popover hidden" role="note">Все серверы клиента в одной ссылке. Основной и запасные серверы выбирает Lumica.</div>
+                                </div>
                                 <div class="work-bind-actions work-bind-actions-auto">
                                     <button id="work-bulk-copy-btn" type="button" class="work-btn work-btn-center">Копировать ссылку</button>
                                     <button id="work-bulk-xray-btn" type="button" class="work-btn work-btn-center">Копировать для Xray-клиента</button>
@@ -777,18 +780,21 @@
                                 <button id="work-bulk-rotate-btn" type="button" class="work-btn work-btn-ghost">Перевыпустить ссылку</button>
                                 <div id="work-bulk-status" class="work-note work-bulk-status hidden"></div>
                             </div>
-                            <div class="form-card">
-                                <div class="form-card-head">
-                                    <div class="form-card-title">Привязать подписку</div>
-                                    <button id="work-bind-add-btn" type="button" class="icon-add-btn" aria-label="Привязать подписку">+</button>
-                                </div>
-                                <div class="work-note">Нажми «+», выбери сервер, затем пользователя на этом сервере.</div>
-                                <button id="work-refresh-inbound-clients-btn" type="button" class="work-btn work-btn-ghost">Обновить список с серверов</button>
-                                <div id="work-bind-status" class="work-note hidden"></div>
-                            </div>
-                            <div class="work-page-title">Существующие связи</div>
+                            <div class="work-page-title">Связи</div>
                             <div id="work-existing-links" class="work-links-list">
                                 <div class="work-empty">Связи еще не загружены.</div>
+                            </div>
+                            <div class="form-card form-card-compact">
+                                <div class="form-card-head">
+                                    <div class="form-card-title">Привязать подписку</div>
+                                    <div class="icon-btn-row">
+                                        <button id="work-refresh-inbound-clients-btn" type="button" class="icon-add-btn" aria-label="Обновить список с серверов" title="Обновить список с серверов">
+                                            <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+                                        </button>
+                                        <button id="work-bind-add-btn" type="button" class="icon-add-btn" aria-label="Привязать подписку">+</button>
+                                    </div>
+                                </div>
+                                <div id="work-bind-status" class="work-note hidden"></div>
                             </div>
                             <div class="form-card">
                                 <div class="form-card-title">Прокси-ссылки и заметки</div>

@@ -2793,3 +2793,89 @@
             white-space: pre-line;
             overflow-wrap: anywhere;
         }
+
+        /* Кнопка «i» и всплывающая сводка */
+        .info-head {
+            position: relative;
+            justify-content: flex-start;
+        }
+        .info-btn {
+            width: 1.4rem;
+            height: 1.4rem;
+            flex: none;
+            border-radius: 50%;
+            border: 1px solid rgba(120, 190, 255, 0.55);
+            background: rgba(86, 160, 255, 0.16);
+            color: #cfe6ff;
+            font: italic 700 0.85rem/1 Georgia, serif;
+            cursor: pointer;
+        }
+        .info-popover {
+            position: absolute;
+            top: calc(100% + 0.45rem);
+            left: 0;
+            z-index: 5;
+            max-width: min(17rem, 100%);
+            padding: 0.6rem 0.75rem;
+            border-radius: 12px;
+            border: 1px solid rgba(155, 206, 255, 0.45);
+            background: #111e38;
+            box-shadow: 0 10px 24px rgba(3, 8, 20, 0.5);
+            font-size: 0.82rem;
+            line-height: 1.35;
+            color: #ebf4ff;
+        }
+        .info-popover.hidden {
+            display: none;
+        }
+
+        /* Компактный блок «Привязать подписку» */
+        .form-card.form-card-compact {
+            gap: 0.45rem;
+            padding: 0.55rem 0.9rem;
+        }
+        .icon-btn-row {
+            display: flex;
+            gap: 0.5rem;
+        }
+        .icon-add-btn.spinning svg {
+            animation: ui-sheet-spin 0.8s linear infinite;
+        }
+        @keyframes ui-sheet-spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* Карточка связи */
+        .work-bind-card-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.6rem;
+        }
+        .work-bind-card-row + .work-bind-card-row {
+            margin-top: 0.45rem;
+        }
+        .work-bind-card-text {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+        .work-bind-badges {
+            display: flex;
+            flex: none;
+            gap: 0.3rem;
+        }
+        .work-bind-badge {
+            padding: 0.12rem 0.55rem;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: #ffe2b0;
+            background: rgba(255, 176, 64, 0.16);
+        }
+        .work-bind-badge.active {
+            color: #7df0ae;
+            background: rgba(52, 199, 120, 0.18);
+        }
+
