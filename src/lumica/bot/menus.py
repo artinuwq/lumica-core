@@ -308,9 +308,11 @@ def format_subscription_message(
     hide_billing: bool = False,
     owner_name: str | None = None,
     billing_note: str | None = None,
+    multi_url: str | None = None,
 ) -> str:
     """HTML-текст подписки.
 
+    Порядок: основная информация, мульти-подписка (если есть), остальные подписки.
     Своя подписка: срок оплаты и цена, затем для каждого сервера подпись
     «Сервер "De":» и ссылка цитатой. Подписка участника группы (её видит
     администратор): имя участника и ссылки, без срока и цены."""
@@ -329,7 +331,14 @@ def format_subscription_message(
             lines.append(f"Цена: {_fmt_price(subscription.price_amount)}")
     entries = [(None, item) if isinstance(item, str) else item for item in links]
     notes = str(getattr(subscription, "notes", None) or "").strip()
-    if not entries and not notes:
+    if multi_url:
+        lines += [
+            "",
+            "🔗 Мульти-подписка:",
+            f"<blockquote><code>{html.escape(multi_url)}</code>\n"
+            "Все серверы в одной ссылке. Основной и запасные серверы выбирает Lumica.</blockquote>",
+        ]
+    if not entries and not notes and not multi_url:
         lines += ["", "Ссылка на подписку пока не выдана. Напишите в рабочий аккаунт."]
         return "\n".join(lines)
     for label, url in entries:
@@ -340,22 +349,8 @@ def format_subscription_message(
     return "\n".join(lines)
 
 
-def format_multi_subscription_message(url: str, *, owner_name: str | None = None) -> str:
-    """HTML-текст «Мульти-подписки»: все серверы клиента в одной ссылке."""
-    lines = ["🔗 Мульти-подписка участника группы" if owner_name else "🔗 Мульти-подписка"]
-    if owner_name:
-        lines.append(f"👤 {html.escape(owner_name)}")
-    lines += [
-        "Все серверы в одной ссылке. Основной и запасные серверы выбирает Lumica.",
-        "",
-        "Ссылка:",
-        f"<blockquote><code>{html.escape(url)}</code></blockquote>",
-    ]
-    return "\n".join(lines)
-
-
-def multi_subscription_message(db, user: User, *, owner_name: str | None = None) -> str | None:
-    """Сообщение с Bulk-ссылкой или None, если выдавать нечего: подписка не активна,
+def multi_subscription_url(db, user: User) -> str | None:
+    """Bulk-ссылка или None, если выдавать нечего: подписка не активна,
     у клиента нет подключений со ссылкой или не удалось определить адрес сервиса."""
     if not (has_active_subscription(db, user.id) and has_bulk_sources(db, user.id)):
         return None
@@ -363,7 +358,7 @@ def multi_subscription_message(db, user: User, *, owner_name: str | None = None)
     if not base:
         return None
     url, _forced_xray = bulk_urls(get_or_create_token(db, user.id), base)
-    return format_multi_subscription_message(url, owner_name=owner_name)
+    return url
 
 
 def _display_name(user: User) -> str:
@@ -387,6 +382,7 @@ def collect_subscription_messages(db, user: User | None) -> list[str]:
 
     messages: list[str] = []
     own = _subs(user.id)
+    multi = multi_subscription_url(db, user)  # одна на клиента - показываем в первом сообщении
     if not own:
         links = account_links(db, user_accounts(db, user.id))
         if links:
@@ -398,32 +394,31 @@ def collect_subscription_messages(db, user: User | None) -> list[str]:
                 )
             else:
                 note = "Срок оплаты и цена пока не назначены."
-            messages.append(format_subscription_message(None, links, billing_note=note))
+            messages.append(format_subscription_message(None, links, billing_note=note, multi_url=multi))
         else:
             messages.append("Подписок пока нет.")
-    for item in own:
-        messages.append(format_subscription_message(item, subscription_links(db, item), hide_billing=hide_billing))
-    multi = multi_subscription_message(db, user)
-    if multi:
-        messages.append(multi)
+    for index, item in enumerate(own):
+        messages.append(format_subscription_message(
+            item, subscription_links(db, item), hide_billing=hide_billing, multi_url=None if index else multi,
+        ))
 
     if is_group_admin:
         members = db.query(User).filter(User.group_id == group.id, User.id != user.id).order_by(User.id.asc()).all()
         for member in members:
             member_subs = _subs(member.id)
             name = _display_name(member)
+            member_multi = multi_subscription_url(db, member)
             if not member_subs:
                 member_links = account_links(db, user_accounts(db, member.id))
                 if member_links:  # у участника своей записи подписки нет, но ссылки выданы
-                    messages.append(format_subscription_message(None, member_links, owner_name=name))
+                    messages.append(format_subscription_message(None, member_links, owner_name=name, multi_url=member_multi))
                 else:
                     messages.append(f"👤 {html.escape(name)}\nПодписки нет.")
                 continue
-            for item in member_subs:
-                messages.append(format_subscription_message(item, subscription_links(db, item), owner_name=name))
-            member_multi = multi_subscription_message(db, member, owner_name=name)
-            if member_multi:
-                messages.append(member_multi)
+            for index, item in enumerate(member_subs):
+                messages.append(format_subscription_message(
+                    item, subscription_links(db, item), owner_name=name, multi_url=None if index else member_multi,
+                ))
     return messages
 
 

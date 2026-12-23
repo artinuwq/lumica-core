@@ -50,7 +50,7 @@ def _client(db, *, status="active", until=datetime(2030, 1, 1), with_account=Tru
 
 
 def _multi(texts):
-    return [t for t in texts if t.startswith("🔗 Мульти-подписка")]
+    return [t[t.index("🔗 Мульти-подписка"):] for t in texts if "🔗 Мульти-подписка" in t]
 
 
 # --- адреса ----------------------------------------------------------------------------------------
@@ -76,8 +76,8 @@ def test_user_gets_one_multi_subscription_link_without_xray_suffix(factory, monk
         texts = menus.collect_subscription_messages(db, user)
         db.commit()
         multi = _multi(texts)
-        assert len(multi) == 1 and texts[-1] == multi[0]          # после обычных ссылок
-        found = URL_RE.findall(multi[0])
+        assert len(multi) == 1
+        found = URL_RE.findall(multi[0].split("</blockquote>")[0])
         assert len(found) == 1 and found[0][1] == ""                # одна ссылка, без /xray и ?format=
         assert "xray" not in multi[0].lower().split("<code>")[1]
         assert "<code>https://lumica.test/BulkSub/" in multi[0]
@@ -127,12 +127,12 @@ def test_group_admin_sees_member_multi_message(factory):
         admin.group_id = kid.group_id = group.id
         db.commit()
         multi = _multi(menus.collect_subscription_messages(db, admin))
-        assert len(multi) == 2 and multi[1].startswith("🔗 Мульти-подписка участника группы\n👤 Kid")
+        assert len(multi) == 2 and any(t.startswith("Подписка участника группы\n👤 Kid") and "🔗" in t for t in menus.collect_subscription_messages(db, admin))
         assert len({URL_RE.search(m).group(1) for m in multi}) == 2    # у каждого свой токен
         assert len(_multi(menus.collect_subscription_messages(db, kid))) == 1
 
 
-def test_message_is_html_safe_and_existing_messages_come_first(factory):
+def test_message_is_html_safe_and_starts_with_title(factory):
     with factory() as db:
         user = _client(db, name="<b>x</b>")
         texts = menus.collect_subscription_messages(db, user)
