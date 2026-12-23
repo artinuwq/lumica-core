@@ -2118,6 +2118,40 @@
             color: #7fd2ff;
             font-weight: 700;
         }
+        /* Полноэкранный выбор: поверх островов страницы под ним, со своим островом */
+        #ui-sheet-overlay.ui-sheet-overlay-full {
+            z-index: 1300;
+        }
+        #ui-sheet-overlay.ui-sheet-overlay-full .ui-sheet {
+            padding-top: calc(var(--safe-top, 0px) + 3.4rem);
+        }
+        #ui-sheet-overlay.ui-sheet-overlay-full .ui-sheet-title {
+            display: none;
+        }
+        #ui-sheet-overlay.ui-sheet-overlay-full .ui-sheet-list {
+            flex: 1 1 auto;
+            min-height: 0;
+            align-content: start;
+        }
+        .ui-sheet-loading {
+            display: grid;
+            justify-items: center;
+            gap: 0.9rem;
+            padding-top: 28vh;
+            color: rgba(207, 226, 255, 0.7);
+            font-size: 0.9rem;
+        }
+        .ui-sheet-spinner {
+            width: 2.6rem;
+            height: 2.6rem;
+            border-radius: 50%;
+            border: 3px solid rgba(155, 206, 255, 0.2);
+            border-top-color: #7fd2ff;
+            animation: ui-sheet-spin 0.8s linear infinite;
+        }
+        @keyframes ui-sheet-spin {
+            to { transform: rotate(360deg); }
+        }
         @keyframes ui-sheet-fade {
             from { opacity: 0; }
             to { opacity: 1; }

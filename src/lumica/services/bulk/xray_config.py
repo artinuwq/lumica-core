@@ -3,6 +3,7 @@
 Первым идёт конфиг «Auto»: все серверы пользователя в одном балансировщике leastLoad,
 порядок приоритета Lumica задаётся штрафами (`costs`) по позиции сервера; дальше
 отдельные конфиги по одному подключению для ручного выбора.
+Hysteria2 есть только в ручном выборе: в «Auto» пока не участвует.
 
 Настройки проверок подобраны экспериментально (см. xray-failover-lab): окно в один
 замер и интервал 1 с давали самое быстрое и стабильное переключение. Поведение
@@ -16,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import Iterable, Sequence
 
 from lumica.services.bulk.builder import BulkEntry
-from lumica.services.bulk.xray_outbound import vless_link_to_outbound
+from lumica.services.bulk.xray_outbound import hysteria2_link_to_outbound, vless_link_to_outbound
 
 MAX_COST_RANK = 4  # штраф = 10**(4*rank), потолок 10**16
 
@@ -112,6 +113,15 @@ def build_xray_subscription(
     singles: list[tuple[BulkEntry, dict]] = []
     for entry in items:
         rank = ranks[entry.server_id]
+        if entry.scheme in ("hysteria2", "hy2"):
+            single, note = hysteria2_link_to_outbound(entry.link, "proxy")
+            if single is None:
+                result.skipped.append(f"{entry.name or entry.host}: {note}")
+                continue
+            if note:
+                result.warnings.append(note)
+            singles.append((entry, single))
+            continue
         k = counters.get(rank, 0)
         outbound, note = vless_link_to_outbound(entry.link, f"srv-{rank}-{k}")
         if outbound is None:
@@ -124,35 +134,33 @@ def build_xray_subscription(
         single, _ = vless_link_to_outbound(entry.link, "proxy")
         singles.append((entry, single))
 
-    if not converted:
-        return result
-
     # --- Auto ---
-    outbounds = [ob for _, _, ob in converted]
-    used_ranks = sorted({rank for _, rank, _ in converted})
-    costs = [
-        {"regexp": True, "match": f"^srv-{rank}-", "value": 10 ** (4 * min(rank, MAX_COST_RANK))}
-        for rank in used_ranks
-    ]
-    balancer = {
-        "tag": "lumica-auto",
-        "selector": ["srv-"],
-        "strategy": {"type": "leastLoad", "settings": {
-            "expected": 1, "maxRTT": s.max_rtt, "tolerance": 0.0, "costs": costs}},
-        "fallbackTag": outbounds[0]["tag"],   # пока нет первых результатов проверки - Primary
-    }
-    routing = {
-        "domainStrategy": "IPIfNonMatch",
-        "rules": [{"type": "field", "inboundTag": ["socks-in", "http-in"], "balancerTag": "lumica-auto"}],
-        "balancers": [balancer],
-    }
-    auto = _base(s.auto_name, AUTO_DESCRIPTION, outbounds, routing, s)
-    auto["burstObservatory"] = {
-        "subjectSelector": ["srv-"],
-        "pingConfig": {"destination": s.probe_url, "interval": s.interval,
-                       "sampling": s.sampling, "timeout": s.timeout},
-    }
-    result.configs.append(auto)
+    if converted:
+        outbounds = [ob for _, _, ob in converted]
+        used_ranks = sorted({rank for _, rank, _ in converted})
+        costs = [
+            {"regexp": True, "match": f"^srv-{rank}-", "value": 10 ** (4 * min(rank, MAX_COST_RANK))}
+            for rank in used_ranks
+        ]
+        balancer = {
+            "tag": "lumica-auto",
+            "selector": ["srv-"],
+            "strategy": {"type": "leastLoad", "settings": {
+                "expected": 1, "maxRTT": s.max_rtt, "tolerance": 0.0, "costs": costs}},
+            "fallbackTag": outbounds[0]["tag"],   # пока нет первых результатов проверки - Primary
+        }
+        routing = {
+            "domainStrategy": "IPIfNonMatch",
+            "rules": [{"type": "field", "inboundTag": ["socks-in", "http-in"], "balancerTag": "lumica-auto"}],
+            "balancers": [balancer],
+        }
+        auto = _base(s.auto_name, AUTO_DESCRIPTION, outbounds, routing, s)
+        auto["burstObservatory"] = {
+            "subjectSelector": ["srv-"],
+            "pingConfig": {"destination": s.probe_url, "interval": s.interval,
+                           "sampling": s.sampling, "timeout": s.timeout},
+        }
+        result.configs.append(auto)
 
     # --- ручной выбор: по конфигу на подключение, в порядке приоритета ---
     for entry, outbound in singles:

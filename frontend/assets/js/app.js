@@ -359,6 +359,8 @@ const statusCard = document.getElementById("status-card");
         const workBindStatusEl = document.getElementById("work-bind-status");
         const uiSheetOverlayEl = document.getElementById("ui-sheet-overlay");
         const uiSheetTitleEl = document.getElementById("ui-sheet-title");
+        const uiSheetIslandEl = document.getElementById("ui-sheet-island");
+        const uiSheetIslandPillEl = document.getElementById("ui-sheet-island-pill");
         const uiSheetCloseEl = document.getElementById("ui-sheet-close");
         const uiSheetSearchEl = document.getElementById("ui-sheet-search");
         const uiSheetListEl = document.getElementById("ui-sheet-list");
@@ -1255,7 +1257,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         function shouldShowTelegramBackButton() {
-            if (isWorkSheetOpen()) return true;
+            if (isWorkSheetOpen() || isUiSheetOpen()) return true;
             const activeScreenId = getActiveScreenId();
 
             if (activeScreenId === "screen-connections") {
@@ -4260,7 +4262,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         // ---------- UI-кит: bottom sheet и красивые селекты ----------
-        const uiSheetState = { resolve: null, items: [], selected: "", emptyText: "" };
+        const uiSheetState = { resolve: null, items: [], selected: "", emptyText: "", loading: false, searchable: false, seq: 0 };
 
         function isUiSheetOpen() {
             return Boolean(uiSheetOverlayEl && !uiSheetOverlayEl.classList.contains("hidden"));
@@ -4270,7 +4272,11 @@ const statusCard = document.getElementById("status-card");
             if (!isUiSheetOpen()) return;
             uiSheetOverlayEl.classList.add("hidden");
             uiSheetOverlayEl.setAttribute("aria-hidden", "true");
-            document.body.classList.remove("ui-sheet-open");
+            document.body.classList.toggle("ui-sheet-open", isWorkSheetOpen());
+            uiSheetOverlayEl.classList.remove("ui-sheet-overlay-full", "ui-sheet-overlay-tg");
+            uiSheetIslandEl?.classList.add("hidden");
+            uiSheetState.loading = false;
+            updateTelegramBackButton();
             const resolve = uiSheetState.resolve;
             uiSheetState.resolve = null;
             uiSheetState.items = [];
@@ -4282,6 +4288,19 @@ const statusCard = document.getElementById("status-card");
             if (!uiSheetListEl) return;
             const query = String(uiSheetSearchEl?.value || "").trim().toLowerCase();
             uiSheetListEl.innerHTML = "";
+            if (uiSheetState.loading) {
+                const loader = document.createElement("div");
+                loader.className = "ui-sheet-loading";
+                loader.setAttribute("role", "status");
+                const spinner = document.createElement("span");
+                spinner.className = "ui-sheet-spinner";
+                spinner.setAttribute("aria-hidden", "true");
+                const text = document.createElement("span");
+                text.textContent = "Подождите, обновляемся…";
+                loader.append(spinner, text);
+                uiSheetListEl.appendChild(loader);
+                return;
+            }
             const rows = uiSheetState.items.filter((item) => !query || item.search.includes(query));
             if (!rows.length) {
                 const empty = document.createElement("div");
@@ -4327,28 +4346,47 @@ const statusCard = document.getElementById("status-card");
             });
         }
 
-        /** Открывает нижнюю шторку выбора. Резолвится значением выбранного пункта или null. */
-        function openUiSheet({ title = "Выбор", items = [], selected = "", searchable = false, emptyText = "" } = {}) {
-            if (!uiSheetOverlayEl) return Promise.resolve(null);
-            if (isUiSheetOpen()) closeUiSheet(null);
+        /** Подставляет пункты в открытую шторку (и убирает экран загрузки). */
+        function setUiSheetItems(items, emptyText = "") {
             uiSheetState.items = items.map((item) => ({
                 ...item,
                 search: [item.label, ...(item.meta || [])].join(" ").toLowerCase(),
             }));
-            uiSheetState.selected = selected;
             uiSheetState.emptyText = emptyText;
+            uiSheetState.loading = false;
+            uiSheetSearchEl?.classList.toggle("hidden", !uiSheetState.searchable || !items.length);
+            renderUiSheetItems();
+        }
+
+        /** Открывает шторку выбора (fullscreen - на весь экран, с названием в «острове»).
+         * Резолвится значением выбранного пункта или null. */
+        function openUiSheet({ title = "Выбор", items = [], selected = "", searchable = false, emptyText = "", fullscreen = false, loading = false } = {}) {
+            if (!uiSheetOverlayEl) return Promise.resolve(null);
+            if (isUiSheetOpen()) closeUiSheet(null);
+            uiSheetState.seq += 1;
+            uiSheetState.selected = selected;
+            uiSheetState.searchable = searchable;
+            uiSheetOverlayEl.classList.toggle("ui-sheet-overlay-full", fullscreen);
+            uiSheetOverlayEl.classList.toggle("ui-sheet-overlay-tg", fullscreen && Boolean(window.Telegram?.WebApp?.initData));
+            uiSheetIslandEl?.classList.toggle("hidden", !fullscreen);
+            if (uiSheetIslandPillEl) uiSheetIslandPillEl.textContent = fullscreen ? title : "";
             if (uiSheetTitleEl) uiSheetTitleEl.textContent = title;
             if (uiSheetSearchEl) {
-                uiSheetSearchEl.classList.toggle("hidden", !searchable);
                 uiSheetSearchEl.value = "";
             }
-            renderUiSheetItems();
+            setUiSheetItems(items, emptyText);
+            if (loading) {
+                uiSheetState.loading = true;
+                uiSheetSearchEl?.classList.add("hidden");
+                renderUiSheetItems();
+            }
             uiSheetOverlayEl.classList.remove("hidden");
             uiSheetOverlayEl.setAttribute("aria-hidden", "false");
             document.body.classList.add("ui-sheet-open");
             if (uiSheetListEl) uiSheetListEl.scrollTop = 0;
             return new Promise((resolve) => {
                 uiSheetState.resolve = resolve;
+                updateTelegramBackButton();
             });
         }
 
@@ -4688,54 +4726,66 @@ const statusCard = document.getElementById("status-card");
             return Array.from(groups.values());
         }
 
+        /** Экран клиентов сервера открывается сразу, список подгружается уже на нём. */
+        async function pickPanelClient(server) {
+            const picked = openUiSheet({ title: server.name, searchable: true, fullscreen: true, loading: true });
+            const seq = uiSheetState.seq;
+            let rows = [];
+            // Запрашиваем только выбранный сервер: не ждём ответа остальных панелей.
+            const panelId = String(server.inbounds[0]?.panel_id ?? "");
+            const url = panelId ? `${adminPanelClientsUrl}?panel_id=${encodeURIComponent(panelId)}` : adminPanelClientsUrl;
+            const isStale = () => seq !== uiSheetState.seq || !isUiSheetOpen();
+            fetchJson(url, false).then((resp) => {
+                if (isStale()) return;
+                rows = (Array.isArray(resp?.clients) ? resp.clients : [])
+                    .filter((item) => String(item?.panel_id ?? "") === panelId);
+                const panelError = (Array.isArray(resp?.errors) ? resp.errors : [])
+                    .find((item) => String(item?.panel_id ?? "") === panelId);
+                setUiSheetItems(
+                    rows.map((item, idx) => ({
+                        value: String(idx),
+                        label: item.email || item.comment || "Клиент",
+                        meta: [
+                            item.panel_name || "",
+                            item.bound ? "привязан" : `Подключений: ${(item.inbound_ids || []).length}`,
+                        ],
+                    })),
+                    panelError
+                        ? `Не удалось получить клиентов с сервера: ${panelError.error || "ошибка"}`
+                        : (rows.length ? "" : "На этом сервере нет клиентов. Попробуй «Обновить список с серверов»."),
+                );
+            }).catch((err) => {
+                console.error("load panel clients error:", err);
+                if (isStale()) return;
+                setUiSheetItems([], "Не удалось загрузить клиентов панели. Проверь, что панель поддерживает Clients API и доступна.");
+            });
+            const pickedIdx = await picked;
+            return pickedIdx === null ? null : rows[Number(pickedIdx)] || null;
+        }
+
         /** Шаг 1: выбираем сервер. Шаг 2: выбираем пользователя на этом сервере. */
         async function pickServerBinding() {
             const servers = serverGroupsFromInbounds();
             if (!servers.length) {
                 throw new Error("Серверов с подключениями пока нет. Добавь сервер во вкладке «Сервера».");
             }
-            const serverKey = await openUiSheet({
-                title: "Выбери сервер",
-                items: servers.map((server) => ({
-                    value: server.id,
-                    label: server.name,
-                    meta: [server.region ? server.region.toUpperCase() : "", `подключений: ${server.inbounds.length}`],
-                })),
-            });
-            if (serverKey === null) return null;
-            const server = servers.find((item) => item.id === serverKey);
-            if (!server) return null;
-
-            // Единый список клиентов панели одним запросом (Clients API)
-            // вместо отдельного запроса на каждый inbound.
-            let resp;
-            try {
-                resp = await fetchJson(adminPanelClientsUrl, false);
-            } catch (err) {
-                console.error("load panel clients error:", err);
-                throw new Error("Не удалось загрузить клиентов панели. Проверь, что панель поддерживает Clients API и доступна.");
+            // «Назад» с экрана клиентов возвращает к выбору сервера.
+            let server = null;
+            let client = null;
+            while (!client) {
+                const serverKey = await openUiSheet({
+                    title: "Выбери сервер",
+                    items: servers.map((item) => ({
+                        value: item.id,
+                        label: item.name,
+                        meta: [item.region ? item.region.toUpperCase() : "", `подключений: ${item.inbounds.length}`],
+                    })),
+                });
+                if (serverKey === null) return null;
+                server = servers.find((item) => item.id === serverKey);
+                if (!server) return null;
+                client = await pickPanelClient(server);
             }
-            const allClients = Array.isArray(resp?.clients) ? resp.clients : [];
-            const panelIds = new Set(server.inbounds.map((inbound) => String(inbound.panel_id ?? "")));
-            const rows = allClients.filter((client) => panelIds.has(String(client?.panel_id ?? "")));
-            if (!rows.length) {
-                throw new Error(`На сервере «${server.name}» нет клиентов. Попробуй «Обновить список с серверов».`);
-            }
-            const pickedIdx = await openUiSheet({
-                title: `Клиент на «${server.name}»`,
-                searchable: true,
-                items: rows.map((client, idx) => ({
-                    value: String(idx),
-                    label: client.email || client.comment || "Клиент",
-                    meta: [
-                        client.panel_name || "",
-                        client.bound ? "привязан" : `Подключений: ${(client.inbound_ids || []).length}`,
-                    ],
-                })),
-            });
-            if (pickedIdx === null) return null;
-            const client = rows[Number(pickedIdx)];
-            if (!client) return null;
             const firstInboundId = (client.inbound_ids || [])[0];
             const inbound = server.inbounds.find((item) => String(item.panel_inbound_id) === String(firstInboundId)) || server.inbounds[0];
             return {

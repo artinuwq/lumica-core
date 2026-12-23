@@ -22,8 +22,8 @@ _SEP_CLASS = r"[-._@:~|/\s•·—–]"
 
 def flag_emoji(code: str | None) -> str:
     value = str(code or "").strip().upper()
-    if value == "UK":
-        value = "GB"
+    # коды, которых нет в ISO, но которыми называют серверы (FL-1 - Финляндия)
+    value = {"UK": "GB", "FL": "FI", "FIN": "FI"}.get(value, value)
     if len(value) == 2 and value.isascii() and value.isalpha():
         return "".join(chr(0x1F1E6 + ord(ch) - ord("A")) for ch in value)
     return ""
@@ -84,7 +84,7 @@ def _inbound_info(row: PanelInbound) -> InboundInfo:
     clients = []
     for item in raw if isinstance(raw, list) else []:
         if isinstance(item, dict):
-            clients.append((str(item.get("id") or item.get("password") or ""), str(item.get("email") or "")))
+            clients.append((str(item.get("id") or item.get("password") or item.get("auth") or ""), str(item.get("email") or "")))
     return InboundInfo(row.port, str(row.remark or "").strip(), str(getattr(row, "display_name", "") or "").strip(),
                        tuple(clients))
 

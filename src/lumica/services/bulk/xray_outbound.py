@@ -159,3 +159,52 @@ def vless_link_to_outbound(link: str, tag: str) -> tuple[dict | None, str]:
         "streamSettings": stream,
     }
     return outbound, warning or ""
+
+
+def hysteria2_link_to_outbound(link: str, tag: str) -> tuple[dict | None, str]:
+    """hysteria2:// (hy2://) -> Xray outbound. Возвращает то же, что vless_link_to_outbound."""
+    try:
+        parts = urlsplit(str(link or "").strip())
+        port = parts.port
+    except ValueError:
+        return None, "invalid link"
+    # auth в Hysteria2 - вся часть до «@», в том числе вида user:pass
+    auth = unquote(parts.netloc.rsplit("@", 1)[0]) if "@" in parts.netloc else ""
+    host = parts.hostname or ""
+    if not auth or not host or not port:
+        return None, "incomplete link"
+    params = {k: v for k, v in parse_qsl(parts.query, keep_blank_values=True)}
+    if _truthy(_q(params, "allowInsecure", "insecure")):
+        return None, "allowInsecure is not supported by current Xray (use a pinned certificate)"
+    obfs = _q(params, "obfs").lower()
+    if obfs not in ("", "none", "salamander"):
+        return None, f"unsupported obfs: {obfs[:20]}"
+
+    tls: dict = {"alpn": _csv(_q(params, "alpn")) or ["h3"]}
+    for key, value in (
+        ("serverName", _q(params, "sni")),
+        ("pinnedPeerCertSha256", _q(params, "pinSHA256")),
+        ("verifyPeerCertByName", _q(params, "vcn")),
+        ("echConfigList", _q(params, "ech")),
+    ):
+        if value:
+            tls[key] = value
+    stream: dict = {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": tls,
+        "hysteriaSettings": {"version": 2, "auth": auth},
+    }
+    if obfs == "salamander":
+        password = _q(params, "obfs-password")
+        if not password:
+            return None, "salamander without password"
+        stream["finalmask"] = {"udp": [{"type": "salamander", "settings": {"password": password}}]}
+    outbound = {
+        "tag": tag,
+        "protocol": "hysteria",
+        "settings": {"version": 2, "address": host, "port": port},
+        "streamSettings": stream,
+    }
+    return outbound, "hysteria2 port hopping ignored" if _q(params, "mport") else ""
+
