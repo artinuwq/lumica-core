@@ -24,6 +24,8 @@ from lumica.services.bulk.service import get_or_create_token, has_active_subscri
 from lumica.services.panel_labels import server_code
 from lumica.services.roles import is_authorized, load_role_bindings, role_allows
 
+from .rich import answer_collapsible
+
 router = Router(name="menus")
 
 DEFAULT_WEBAPP_URL = "https://lumica.duckdns.org/"
@@ -437,7 +439,7 @@ async def send_subscription_info(message: types.Message, tg_user: types.User) ->
     # Проверка ссылок ходит в сеть - выполняем в потоке, чтобы не блокировать бота.
     texts = await asyncio.to_thread(_load_subscription_texts, tg_user.id)
     for text in texts:
-        await message.answer(text, parse_mode="HTML")
+        await answer_collapsible(message, text)
 
 
 # ------------------------------------------------------------------ колбэки
