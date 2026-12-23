@@ -3367,6 +3367,30 @@ const statusCard = document.getElementById("status-card");
 
         const TOAST_SUCCESS_MS = 3500;
 
+        /** Ставит уведомления по ширине видимого нижнего меню и чуть выше него. */
+        function placeToasts() {
+            const box = document.getElementById("app-toasts");
+            if (!box) return;
+            const nav = [...document.querySelectorAll(".bottom-nav")].find((el) => el.offsetHeight);
+            if (!nav) {
+                Object.assign(box.style, { left: "", right: "", width: "", bottom: "" });
+                return;
+            }
+            const navBottom = parseFloat(getComputedStyle(nav).bottom) || 0;
+            Object.assign(box.style, {
+                left: `${nav.offsetLeft}px`,
+                right: "auto",
+                width: `${nav.offsetWidth}px`,
+                bottom: `${navBottom + nav.offsetHeight + 12}px`,
+            });
+        }
+
+        if (window.ResizeObserver) {
+            const navObserver = new ResizeObserver(placeToasts);
+            document.querySelectorAll(".bottom-nav").forEach((el) => navObserver.observe(el));
+        }
+        window.addEventListener("resize", placeToasts);
+
         /** Уведомление над нижним меню: сначала ход операции, потом success() или error().
          * После успеха полоска снизу заполняется и уведомление исчезает; ошибка остаётся,
          * пока по ней не нажмут (открывается окно с подробностями). */
@@ -3382,6 +3406,7 @@ const statusCard = document.getElementById("status-card");
             label.textContent = text;
             toast.append(icon, label);
             box?.appendChild(toast);
+            placeToasts();
             let details = "";
             toast.addEventListener("click", () => {
                 if (!toast.classList.contains("error")) return;
