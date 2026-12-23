@@ -3403,6 +3403,21 @@ const statusCard = document.getElementById("status-card");
             filtered.forEach((user) => workClientCardsEl.appendChild(buildClientCard(user)));
         }
 
+        const SUBSCRIPTION_TYPE_MARKS = {
+            personal: ["👤", "Личная"],
+            family_admin: ["👑", "Админ семьи"],
+            family_member: ["👥", "Участник семьи"],
+        };
+        // Активные и бессрочные не помечаем.
+        const SUBSCRIPTION_STATUS_MARKS = {
+            expired: ["⌛", "Истекла"],
+            paused: ["⏸️", "На паузе"],
+            canceled: ["🚫", "Отменена"],
+            inactive: ["💤", "Неактивна"],
+            draft: ["📝", "Черновик"],
+            frozen: ["❄️", "Заморожена"],
+        };
+
         function buildClientCard(user, { member = false } = {}) {
             const card = document.createElement("button");
             card.type = "button";
@@ -3417,23 +3432,19 @@ const statusCard = document.getElementById("status-card");
             title.textContent = user.name || user.username || `Клиент #${user.id}`;
             head.appendChild(title);
 
-            const chips = document.createElement("div");
-            chips.className = "work-client-card-chips";
-            const typeLabel = SUBSCRIPTION_TYPE_LABELS[user.subscription_type];
-            if (typeLabel) {
-                const chip = document.createElement("span");
-                chip.className = "work-chip";
-                chip.textContent = typeLabel;
-                chips.appendChild(chip);
-            }
-            const status = String(user.subscription_status || "").toLowerCase();
-            if (status && !["active", "lifetime"].includes(status)) {
-                const chip = document.createElement("span");
-                chip.className = "work-chip work-chip-warn";
-                chip.textContent = status;
-                chips.appendChild(chip);
-            }
-            if (chips.children.length) head.appendChild(chips);
+            // Метки - эмодзи в строке имени, того же размера, что и сам текст.
+            const addMark = ([emoji, label] = []) => {
+                if (!emoji) return;
+                const mark = document.createElement("span");
+                mark.className = "work-client-card-mark";
+                mark.textContent = emoji;
+                mark.title = label;
+                mark.setAttribute("role", "img");
+                mark.setAttribute("aria-label", label);
+                title.appendChild(mark);
+            };
+            addMark(SUBSCRIPTION_TYPE_MARKS[user.subscription_type]);
+            addMark(SUBSCRIPTION_STATUS_MARKS[clientStatusKey(user)]);
 
             const sub = document.createElement("div");
             sub.className = "work-client-card-sub";

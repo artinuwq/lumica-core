@@ -985,6 +985,9 @@
             font-weight: 700;
             color: #f3f7ff;
         }
+        .work-client-card-mark {
+            margin-left: 0.35rem;
+        }
         .work-client-card-sub {
             margin-top: 0.2rem;
             color: rgba(221, 235, 255, 0.72);
