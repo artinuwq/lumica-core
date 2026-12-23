@@ -1187,8 +1187,11 @@
                     <button id="work-client-identity-save" type="button" class="work-btn work-btn-primary work-btn-center">Сохранить</button>
                 </div>
                 <div class="form-card">
-                    <div class="form-card-title">Удаление клиента</div>
-                    <div class="field-hint">Строка клиента полностью стирается из базы вместе с его подписками и платежами. Клиенты на самих серверах не удаляются. Если это администратор семьи, группа сохранится, а администратором станет следующий участник.</div>
+                    <div class="form-card-head info-head">
+                        <div class="form-card-title">Удаление клиента</div>
+                        <button type="button" class="info-btn" aria-label="Что будет удалено" aria-expanded="false">i</button>
+                        <div class="info-popover hidden" role="note">Строка клиента полностью стирается из базы вместе с его подписками и платежами. Клиенты на самих серверах не удаляются. Если это администратор семьи, группа сохранится, а администратором станет следующий участник.</div>
+                    </div>
                     <button id="work-client-identity-delete" type="button" class="work-btn work-btn-center work-btn-danger">Удалить клиента</button>
                 </div>
                 <div id="work-client-identity-status" class="work-note hidden"></div>

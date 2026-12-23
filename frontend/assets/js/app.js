@@ -7222,9 +7222,9 @@ const statusCard = document.getElementById("status-card");
             if (!userId) return false;
             setWorkClientActionStatus("");
             const toast = showToast(pendingText);
+            if (closeSheets) closeWorkSheets(); // не ждём ответа сервера на старом экране
             try {
                 await action(userId);
-                if (closeSheets) closeWorkSheets();
                 toast.success(successText || "Готово");
                 return true;
             } catch (err) {
@@ -7557,6 +7557,7 @@ const statusCard = document.getElementById("status-card");
             if (!panelId) return;
             try {
                 await withToast("Сохраняем доступ…", "Настройки доступа сохранены", () => saveWorkPanelDetailAccess(panelId));
+                toggleWorkPanelAccessSection(false);
             } catch (err) {
                 console.error("save panel detail access error:", err);
                 setWorkPanelDetailStatus(err?.message || "Не удалось сохранить настройки доступа", "error");
@@ -7788,13 +7789,16 @@ const statusCard = document.getElementById("status-card");
         });
 
         workSubTypeSaveBtnEl?.addEventListener("click", async () => {
-            await runWorkClientAction(async (userId) => {
-                const payload = { subscription_type: String(workSubscriptionTypeSelectEl?.value || "personal") };
-                if (payload.subscription_type === "family_member") {
-                    const groupId = Number(workSubGroupSelectEl?.value || 0);
-                    if (!groupId) throw new Error("Выбери семью для участника");
-                    payload.group_id = groupId;
+            const payload = { subscription_type: String(workSubscriptionTypeSelectEl?.value || "personal") };
+            if (payload.subscription_type === "family_member") {
+                const groupId = Number(workSubGroupSelectEl?.value || 0);
+                if (!groupId) {
+                    showToast("").error("Выбери семью для участника", "Не выбрана семья");
+                    return;
                 }
+                payload.group_id = groupId;
+            }
+            await runWorkClientAction(async (userId) => {
                 const result = await postJson(adminUserSubscriptionUrl(userId), payload);
                 renderWorkClientOverview(result?.overview || null);
                 await loadWorkClientsData();
@@ -7821,6 +7825,7 @@ const statusCard = document.getElementById("status-card");
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
             workClientIdentitySaveEl.disabled = true;
+            setWorkSheetVisible(workClientIdentityOverlayEl, false);
             try {
                 const result = await withToast("Сохраняем данные клиента…", "Данные сохранены", () => postJson(`${adminUsersUrl}/${userId}/identity`, {
                     name: workClientIdentityNameEl?.value?.trim() || "",
@@ -8115,8 +8120,14 @@ const statusCard = document.getElementById("status-card");
         });
 
         workSubDateBtnEl?.addEventListener("click", async () => {
+            let accessUntil;
+            try {
+                accessUntil = validateSubscriptionDateValue(workSubCreateDateEl?.value);
+            } catch (err) {
+                showToast("").error(err.message, "Проверьте дату");
+                return;
+            }
             await runWorkClientAction(async (userId) => {
-                const accessUntil = validateSubscriptionDateValue(workSubCreateDateEl?.value);
                 const payload = { status: "active", access_until: accessUntil };
                 if (!isWorkClientGroupMember(workState.overview)) {
                     // Выбранная вручную дата окончания определяет и день оплаты.
