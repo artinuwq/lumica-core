@@ -9,14 +9,14 @@ import re
 import secrets
 import time
 from urllib.parse import urlsplit
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 import requests
 
 from lumica.domain.models import BulkLink, BulkSourceCache, Panel, Subscription, VpnAccount
-from lumica.services.bulk.diagnose import client_facts, failure_hint
+from lumica.services.bulk.diagnose import ClientFacts, client_facts, failure_hint
 from lumica.services.bulk.builder import (
     BulkEntry,
     BulkResult,
@@ -27,6 +27,7 @@ from lumica.services.bulk.builder import (
 from lumica.services.bulk.normalize import parse_subscription_payload
 from lumica.services.bulk.redact import redact_url
 from lumica.services.panel_sub import fetch_user_agent, set_fetch_user_agent, sub_prefixes
+from lumica.services.panels.registry import PanelRegistry
 from lumica.services.subscription_links import build_subscription_urls, panel_root
 
 logger = logging.getLogger(__name__)
@@ -137,7 +138,57 @@ def _call_fetch(fetch, url: str, deadline: float | None, user_agent: str | None 
     return links, "" if links else "нет данных"
 
 
-def _fetch_source(key, panel_id, candidates, hint, ua, fetch, deadline) -> SourceSnapshot:
+def _panel_api_links(db, panel: Panel | None, facts: ClientFacts):
+    """Запасной путь: функция, берущая ссылки клиента через API панели, или None.
+
+    Отключённых и просроченных клиентов не берём - сама подписка их тоже не отдаёт.
+    Всё, что читается из БД, читаем здесь: функция выполняется в отдельном потоке."""
+    if panel is None or not facts.emails:
+        return None
+    if facts.enabled is False or facts.expired or facts.inbound_enabled is False:
+        return None
+    try:
+        registry = PanelRegistry()
+        auth = registry.get_auth_payload(db, panel)
+        client = registry.get_provider(panel.provider)._client(panel, auth)
+    except Exception as exc:  # noqa: BLE001 - без доступа к панели запасного пути просто нет
+        logger.warning("bulk: panel %s: API недоступен (%s)", panel.id, type(exc).__name__)
+        return None
+
+    def load() -> list[str]:
+        links: list[str] = []
+        for email in facts.emails:
+            payload = client.clients_links(email)
+            items = payload.get("obj") if isinstance(payload, dict) else None
+            for item in items if isinstance(items, list) else []:
+                for link in str(item or "").splitlines():
+                    link = link.strip()
+                    if "://" in link and link not in links:
+                        links.append(link)
+        return links
+
+    return load
+
+
+def _call_panel_api(load, deadline: float | None) -> tuple[list[str] | None, str]:
+    """Ссылки через API панели в пределах оставшегося времени; причина без секретов."""
+    remaining = None if deadline is None else deadline - time.monotonic()
+    if remaining is not None and remaining < 0.3:
+        return None, "не успели проверить (лимит времени)"
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        links = pool.submit(load).result(timeout=remaining)
+    except FutureTimeout:
+        return None, "таймаут"
+    except Exception as exc:  # noqa: BLE001 - текст ошибки содержит секретный путь и имя клиента
+        code = re.search(r"HTTP (\d{3})", str(exc))
+        return None, f"HTTP {code.group(1)}" if code else type(exc).__name__
+    finally:
+        pool.shutdown(wait=False)
+    return (links, "") if links else (None, "ссылок нет")
+
+
+def _fetch_source(key, panel_id, candidates, hint, ua, api_links, fetch, deadline) -> SourceSnapshot:
     """candidates - [(url, subId)]; hint - почему может быть 404 (показывается только при сбое)."""
     tried: list[str] = []
     reasons: list[str] = []
@@ -155,8 +206,14 @@ def _fetch_source(key, panel_id, candidates, hint, ua, fetch, deadline) -> Sourc
             links, used, used_sid = got, url, sid
             break
         reasons.append(reason)
-    if links:
+    api_reason = ""
+    if not links and api_links is not None:
+        links, api_reason = _call_panel_api(api_links, deadline)
+    if links and used:
         note = f"получено {len(links)} ссылок: {redact_url(used)}"
+    elif links:
+        why = next((r for r in reasons if r), "адрес подписки неизвестен")
+        note = f"получено {len(links)} ссылок через API панели (подписка не ответила: {why})"
     elif tried:
         details = "; ".join(f"{redact_url(u)} - {r or 'нет ответа'}" for u, r in zip(tried, reasons))
         note = f"нет ответа (проверено адресов: {len(tried)}): {details}"
@@ -168,6 +225,8 @@ def _fetch_source(key, panel_id, candidates, hint, ua, fetch, deadline) -> Sourc
         note = "не успели проверить (лимит времени), повтор в фоне"
     else:
         note = "адрес подписки неизвестен (нет sub_id или настроек подписки панели)"
+    if api_reason:
+        note += f"; API панели: {api_reason}"
     return SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note, used_sub_id=used_sid)
 
 
@@ -184,7 +243,7 @@ def _interleave(lists: list[list[tuple[str, str]]]) -> list[tuple[str, str]]:
 
 
 def _build_plans(db, user_id: int):
-    """(план источников, аккаунты по ключу). План: (key, panel_id, [(url, subId)], подсказка, User-Agent)."""
+    """(план источников, аккаунты по ключу). План: (key, panel_id, [(url, subId)], подсказка, User-Agent, запрос через API)."""
     accounts = (
         db.query(VpnAccount)
         .filter(VpnAccount.user_id == user_id, VpnAccount.status == "active")
@@ -207,6 +266,7 @@ def _build_plans(db, user_id: int):
         extra_roots: list[str] = []
         prefixes: list[str] = []
         ua = None
+        panel = None
         if panel_id:
             panel = db.query(Panel).filter(Panel.id == panel_id).first()
             root = panel_root(panel.base_url) if panel else None
@@ -222,7 +282,8 @@ def _build_plans(db, user_id: int):
                 sid, meta.get("sub_url") if sid == sub_id else None, extra_roots=extra_roots, prefixes=prefixes)]
             for sid in sids
         ]
-        plans.append((key, panel_id, _interleave(lists), failure_hint(sub_id, facts), ua))
+        plans.append((key, panel_id, _interleave(lists), failure_hint(sub_id, facts), ua,
+                      _panel_api_links(db, panel, facts)))
     return plans, by_key
 
 

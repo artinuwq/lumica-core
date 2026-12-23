@@ -26,6 +26,7 @@ class ClientFacts:
     enabled: bool | None = None          # включён ли клиент хотя бы в одном подключении
     expired: bool | None = None
     inbound_enabled: bool | None = None  # включено ли хотя бы одно подключение клиента
+    emails: tuple[str, ...] = ()         # имена клиента на панели (для запроса ссылок через API)
 
 
 def client_facts(db, panel_id: str | None, identifier: str | None) -> ClientFacts:
@@ -34,6 +35,7 @@ def client_facts(db, panel_id: str | None, identifier: str | None) -> ClientFact
         return ClientFacts()
     now_ms = time.time() * 1000
     sub_ids: list[str] = []
+    emails: list[str] = []
     enabled: list[bool] = []
     expired: list[bool] = []
     inbound_on: list[bool] = []
@@ -48,6 +50,9 @@ def client_facts(db, panel_id: str | None, identifier: str | None) -> ClientFact
             sid = str(client.get("subId") or client.get("subid") or "").strip()
             if sid and sid not in sub_ids:
                 sub_ids.append(sid)
+            email = str(client.get("email") or "").strip()
+            if email and email not in emails:
+                emails.append(email)
             enabled.append(bool(client.get("enable", True)))
             try:
                 exp = float(client.get("expiryTime") or 0)
@@ -57,7 +62,7 @@ def client_facts(db, panel_id: str | None, identifier: str | None) -> ClientFact
             inbound_on.append(bool(row.enabled))
     if not enabled:
         return ClientFacts()
-    return ClientFacts(True, tuple(sub_ids), any(enabled), all(expired), any(inbound_on))
+    return ClientFacts(True, tuple(sub_ids), any(enabled), all(expired), any(inbound_on), tuple(emails))
 
 
 def failure_hint(meta_sub_id: str | None, facts: ClientFacts) -> str:
