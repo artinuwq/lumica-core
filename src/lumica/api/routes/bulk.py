@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
@@ -41,6 +42,11 @@ XRAY_FORMATS = {"xray", "xray-json", "json"}
 CLASSIC_FORMATS = {"classic", "links", "plain", "base64"}
 _seen_agents: set[str] = set()
 _seen_lock = threading.Lock()
+
+
+# HTTP-заголовки не переносят эмодзи напрямую - название идёт в base64 (его читают Happ и Incy)
+PROFILE_TITLE = "♾️ Lumica Multi"
+PROFILE_TITLE_HEADER = "base64:" + base64.b64encode(PROFILE_TITLE.encode("utf-8")).decode("ascii")
 
 
 def _xray_agent_markers() -> list[str]:
@@ -135,7 +141,7 @@ def register_bulk_routes(app, deps):
         response.headers["Cache-Control"] = "no-store"
         # Список собран не полностью (часть источников не успела ответить) - пусть клиент зайдёт скорее.
         response.headers["profile-update-interval"] = UPDATE_INTERVAL_HOURS if outcome.complete else "1"
-        response.headers["profile-title"] = "Lumica"
+        response.headers["profile-title"] = PROFILE_TITLE_HEADER
         if plan.version:
             response.headers["X-Lumica-Plan-Version"] = plan.version
         took = time.monotonic() - started

@@ -209,3 +209,12 @@ def test_info_endpoint_has_no_credentials_and_rotate_changes_url(factory):
     assert UA not in str(info) and "pbk" not in str(info)
     new = client.post("/api/vpn/bulk/rotate").get_json()
     assert new["url"] != info["url"]
+
+
+def test_profile_title_header_is_base64_utf8():
+    import base64
+
+    from lumica.api.routes.bulk import PROFILE_TITLE_HEADER
+
+    assert PROFILE_TITLE_HEADER.startswith("base64:")
+    assert base64.b64decode(PROFILE_TITLE_HEADER[7:]).decode("utf-8") == "♾️ Lumica Multi"
