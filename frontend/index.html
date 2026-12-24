@@ -174,6 +174,7 @@
                                     <div class="work-menu-buttons">
                                         <button type="button" class="work-menu-btn" data-work-nav="work-system-settings-page">Системные настройки</button>
                                         <button type="button" class="work-menu-btn" data-work-nav="work-panels-page">Сервера</button>
+                                        <button type="button" class="work-menu-btn" data-work-nav="work-sub-settings-page">Настройки подписки</button>
                                     </div>
                                 </section>
                             </div>
@@ -470,6 +471,24 @@
                                     <span class="work-action-link-chevron" aria-hidden="true">›</span>
                                 </button>
                             </div>
+                        </section>
+
+                        <section id="work-sub-settings-page" class="work-page hidden">
+                            <div class="work-page-head">
+                                <button class="work-back-btn" data-work-back="work-menu-page">← Назад</button>
+                                <div class="work-page-title">Настройки</div>
+                            </div>
+                            <label class="work-note" for="sub-support-url">Ссылка на поддержку</label>
+                            <input id="sub-support-url" class="profile-nav-select" type="url" maxlength="500" placeholder="https://t.me/your_support">
+                            <label class="work-note" for="sub-description">Описание подписки, до 200 символов</label>
+                            <textarea id="sub-description" class="profile-nav-select" rows="4" maxlength="200"></textarea>
+                            <div class="work-note">Видно в Happ и INCY после обновления подписки.</div>
+                            <div class="work-actions">
+                                <button id="sub-settings-save" type="button" class="work-action-link" disabled>
+                                    <span class="work-action-link-label">Сохранить</span>
+                                </button>
+                            </div>
+                            <div id="sub-settings-status" class="work-note" role="status"></div>
                         </section>
 
                         <section id="work-broadcast-page" class="work-page hidden">
@@ -1011,6 +1030,10 @@
                     <button class="nav-btn" type="button" data-admin-page="work-panels-page">
                         <span class="icon">▤</span>
                         <span>Сервера</span>
+                    </button>
+                    <button class="nav-btn" type="button" data-admin-page="work-sub-settings-page">
+                        <span class="icon">⚙️</span>
+                        <span>Настройки</span>
                     </button>
                 </nav>
                 <div class="bottom-nav selection-bar hidden" id="work-selection-bar" role="toolbar" aria-label="Выбор получателей">

@@ -14,6 +14,7 @@ from flask import Response, jsonify, request
 from lumica.domain.models import Panel, PanelInbound, Region, User
 from lumica.services.bulk import apply_priority, encode_bulk
 from lumica.services.bulk.links import bulk_urls, insecure_link_warning, public_base_url
+from lumica.services.bulk.metadata import metadata_headers, read_settings, save_settings
 from lumica.services.bulk.naming import clean_display_name, name_entries, public_name_for_inbound
 from lumica.services.bulk.service import (
     find_user_by_token,
@@ -120,6 +121,7 @@ def register_bulk_routes(app, deps):
                 return Response("Not found", status=404, mimetype="text/plain")
             entries, plan, outcome = _entries(db, user_id)
             has_sources = has_bulk_sources(db, user_id) if not entries else True
+            meta_headers = metadata_headers(db, user_id, request.headers.get("User-Agent", ""))
             db.commit()
         if not entries:
             # Пустой 200 приложение воспримет как «в подписке нет серверов» и сотрёт список.
@@ -142,6 +144,7 @@ def register_bulk_routes(app, deps):
         # Список собран не полностью (часть источников не успела ответить) - пусть клиент зайдёт скорее.
         response.headers["profile-update-interval"] = UPDATE_INTERVAL_HOURS if outcome.complete else "1"
         response.headers["profile-title"] = PROFILE_TITLE_HEADER
+        response.headers.update(meta_headers)
         if plan.version:
             response.headers["X-Lumica-Plan-Version"] = plan.version
         took = time.monotonic() - started
@@ -200,6 +203,24 @@ def register_bulk_routes(app, deps):
             db.commit()
         url, xray_url = _urls(token)
         return jsonify({"ok": True, "url": url, "xray_url": xray_url})
+
+    # --- админка: настройки подписки (ссылка поддержки и описание) ---
+
+    @app.route("/api/admin/subscription-settings", methods=["GET", "POST"])
+    def admin_subscription_settings():
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        with session_factory() as db:
+            if request.method == "GET":
+                return jsonify({"ok": True, **read_settings(db)})
+            body = request.get_json(silent=True) or {}
+            try:
+                saved = save_settings(db, str(body.get("support_url") or ""), str(body.get("description") or ""))
+            except ValueError as exc:
+                return jsonify({"ok": False, "error": str(exc)}), 400
+            db.commit()
+            return jsonify({"ok": True, **saved})
 
     # --- админка: ссылка Bulk выбранного клиента (скопировать / перевыпустить) ---
 

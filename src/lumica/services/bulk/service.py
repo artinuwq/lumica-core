@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import requests
 
 from lumica.domain.models import BulkLink, BulkSourceCache, Panel, Subscription, VpnAccount
+from lumica.services.bulk.metadata import parse_userinfo
 from lumica.services.bulk.diagnose import ClientFacts, client_facts, failure_hint
 from lumica.services.bulk.builder import (
     BulkEntry,
@@ -79,6 +80,7 @@ def fetch_subscription_detailed(
     *,
     timeout: float | tuple[float, float] = (FETCH_CONNECT_TIMEOUT, FETCH_READ_TIMEOUT),
     user_agent: str | None = None,
+    usage: dict | None = None,
 ) -> tuple[list[str] | None, str]:
     """(ссылки | None, причина сбоя). Причина короткая и без секретов - её видит админ."""
     try:
@@ -86,6 +88,8 @@ def fetch_subscription_detailed(
         response = requests.get(url, timeout=timeout, verify=_verify_tls(), **kwargs)
         response.raise_for_status()
         links = parse_subscription_payload(response.text or "")
+        if links and usage is not None:
+            usage.update(parse_userinfo((getattr(response, "headers", None) or {}).get("subscription-userinfo", "")))
         return (links, "") if links else (None, "пустой ответ (в подписке нет ссылок)")
     except requests.exceptions.SSLError:
         return None, "ошибка сертификата (SSL)"
@@ -122,7 +126,7 @@ def _utc(dt: datetime | None) -> datetime | None:
     return dt
 
 
-def _call_fetch(fetch, url: str, deadline: float | None, user_agent: str | None = None) -> tuple[list[str] | None, str]:
+def _call_fetch(fetch, url: str, deadline: float | None, user_agent: str | None = None, usage: dict | None = None) -> tuple[list[str] | None, str]:
     """Один запрос -> (ссылки, причина сбоя). У настоящего загрузчика таймаут не больше
     оставшегося времени; у подменённого (тесты) причины нет."""
     if fetch is fetch_subscription_links:
@@ -130,7 +134,7 @@ def _call_fetch(fetch, url: str, deadline: float | None, user_agent: str | None 
         if deadline is not None:
             remaining = max(0.5, deadline - time.monotonic())
             timeout = (min(FETCH_CONNECT_TIMEOUT, remaining), min(FETCH_READ_TIMEOUT, remaining))
-        links, reason = fetch_subscription_detailed(url, timeout=timeout, user_agent=user_agent)
+        links, reason = fetch_subscription_detailed(url, timeout=timeout, user_agent=user_agent, usage=usage)
         if links is None:
             logger.warning("bulk: source fetch failed for %s: %s", redact_url(url), reason)
         return links, reason
@@ -196,12 +200,13 @@ def _fetch_source(key, panel_id, candidates, hint, ua, api_links, fetch, deadlin
     used = None
     used_sid = None
     out_of_time = False
+    usage: dict = {}
     for url, sid in candidates[:MAX_SOURCE_ATTEMPTS]:
         if deadline is not None and deadline - time.monotonic() < 0.3:
             out_of_time = True
             break
         tried.append(url)
-        got, reason = _call_fetch(fetch, url, deadline, ua)
+        got, reason = _call_fetch(fetch, url, deadline, ua, usage)
         if got:
             links, used, used_sid = got, url, sid
             break
@@ -227,7 +232,7 @@ def _fetch_source(key, panel_id, candidates, hint, ua, api_links, fetch, deadlin
         note = "адрес подписки неизвестен (нет sub_id или настроек подписки панели)"
     if api_reason:
         note += f"; API панели: {api_reason}"
-    return SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note, used_sub_id=used_sid)
+    return SourceSnapshot(key, panel_id, tuple(links or ()), ok=bool(links), note=note, used_sub_id=used_sid, usage=usage or None)
 
 
 def _interleave(lists: list[list[tuple[str, str]]]) -> list[tuple[str, str]]:
@@ -309,7 +314,9 @@ def collect_sources(db, user_id: int, fetch=fetch_subscription_links, *, budget:
             meta = dict(account.meta_json or {})
             if snap.ok and fixed and fixed != meta.get("sub_id"):
                 logger.info("bulk: subId аккаунта %s исправлен по данным панели (подтверждён рабочей ссылкой)", account.id)
-                account.meta_json = {**meta, "sub_id": fixed}
+                account.meta_json = meta = {**meta, "sub_id": fixed}
+            if snap.usage and snap.usage != meta.get("usage"):
+                account.meta_json = {**meta, "usage": snap.usage}
     return results
 
 

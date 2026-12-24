@@ -541,6 +541,7 @@ const statusCard = document.getElementById("status-card");
             ["work-inbound-detail-page", "Подключение"],
             ["work-system-settings-page", "Системные настройки"],
             ["work-panels-page", "Панели"],
+            ["work-sub-settings-page", "Настройки"],
             ["work-panel-create-page", "Новая панель"],
             ["work-panel-detail-page", "Панель"],
             ["work-panel-inbounds-page", "Подключения"],
@@ -1201,7 +1202,7 @@ const statusCard = document.getElementById("status-card");
          * админа это вкладки «Пользователи» и «Сервера» (они же нижнее меню). */
         function isWorkRootPage(pageId) {
             if (pageId === "work-menu-page") return true;
-            return adminOnlyMode && ["work-clients-page", "work-panels-page", "work-admin-page"].includes(pageId);
+            return adminOnlyMode && ["work-clients-page", "work-panels-page", "work-admin-page", "work-sub-settings-page"].includes(pageId);
         }
 
         function handleTelegramBack() {
@@ -6692,7 +6693,7 @@ const statusCard = document.getElementById("status-card");
             }
             workPages.forEach((page) => page.classList.toggle("hidden", page.id !== next));
             if (adminOnlyMode) {
-                const activeTab = next.includes("panel") || next.includes("inbound")
+                const activeTab = next === "work-sub-settings-page" ? next : next.includes("panel") || next.includes("inbound")
                     ? "work-panels-page"
                     : (next === "work-admin-page" || next.startsWith("work-broadcast") || next.startsWith("work-finance")
                         || next === "work-applications-page" || (applicationMode && next.startsWith("work-user-")))
@@ -6732,6 +6733,9 @@ const statusCard = document.getElementById("status-card");
                     console.error("load system settings error:", err);
                     setWorkSettingsStatus(err?.message || "Не удалось загрузить настройки", "error");
                 });
+            }
+            if (next === "work-sub-settings-page") {
+                loadSubscriptionSettings();
             }
             if (next === "work-panels-page") {
                 loadWorkPanels().catch((err) => {
@@ -7318,6 +7322,44 @@ const statusCard = document.getElementById("status-card");
         });
 
         enhanceWorkSelects();
+
+        const subSettingsUrl = `${window.location.origin}/api/admin/subscription-settings`;
+        const subSupportEl = document.getElementById("sub-support-url");
+        const subDescriptionEl = document.getElementById("sub-description");
+        const subSaveEl = document.getElementById("sub-settings-save");
+        const subStatusEl = document.getElementById("sub-settings-status");
+
+        function fillSubscriptionSettings(data) {
+            subSupportEl.value = data.support_url || "";
+            subDescriptionEl.value = data.description || "";
+        }
+
+        async function loadSubscriptionSettings() {
+            // Пока значения не загружены, сохранять нельзя: пустые поля затёрли бы настройки.
+            subSaveEl.disabled = true;
+            subStatusEl.textContent = "Загрузка…";
+            try {
+                fillSubscriptionSettings(await fetchJson(subSettingsUrl));
+                subSaveEl.disabled = false;
+                subStatusEl.textContent = "";
+            } catch (err) {
+                subStatusEl.textContent = err?.message || "Не удалось загрузить настройки";
+            }
+        }
+
+        subSaveEl?.addEventListener("click", async () => {
+            subSaveEl.disabled = true;
+            try {
+                fillSubscriptionSettings(await postJson(subSettingsUrl, {
+                    support_url: subSupportEl.value,
+                    description: subDescriptionEl.value,
+                }));
+                subStatusEl.textContent = "Сохранено";
+            } catch (err) {
+                subStatusEl.textContent = err?.message || "Не удалось сохранить";
+            }
+            subSaveEl.disabled = false;
+        });
 
         adminPageButtons.forEach((btn) =>
             btn.addEventListener("click", () => {
