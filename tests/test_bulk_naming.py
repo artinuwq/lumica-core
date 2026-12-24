@@ -172,7 +172,7 @@ def _prepare(factory):
 def test_classic_list_and_incy_json_show_the_same_friendly_names(factory):
     token = _prepare(factory)
     c = _client(factory)
-    classic = parse_subscription_payload(c.get(f"/BulkSub/{token}", headers={"User-Agent": "Happ"}).get_data(as_text=True))
+    classic = parse_subscription_payload(c.get(f"/BulkSub/{token}", headers={"User-Agent": "v2rayN"}).get_data(as_text=True))
     assert [unquote(urlsplit(x).fragment) for x in classic] == ["🇩🇪 Германия • alho", "🇩🇪 Германия • wi-fi"]
     data = c.get(f"/BulkSub/{token}", headers={"User-Agent": "Incy/1"}).get_json()
     assert [cfg["remarks"] for cfg in data] == ["Lumica Auto", "🇩🇪 Германия • alho", "🇩🇪 Германия • wi-fi"]

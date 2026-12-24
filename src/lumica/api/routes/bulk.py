@@ -44,13 +44,13 @@ _seen_lock = threading.Lock()
 
 
 def _xray_agent_markers() -> list[str]:
-    raw = os.getenv("BULK_XRAY_USER_AGENTS", "incy")
+    raw = os.getenv("BULK_XRAY_USER_AGENTS", "incy,happ")
     return [item.strip().lower() for item in raw.split(",") if item.strip()]
 
 
 def _wants_xray() -> bool:
     """Один адрес для всех приложений: формат Xray - для приложений из BULK_XRAY_USER_AGENTS
-    (по умолчанию Incy) или при ?format=xray; всем остальным - обычный список ссылок."""
+    (по умолчанию Incy и Happ) или при ?format=xray; всем остальным - обычный список ссылок."""
     fmt = (request.args.get("format") or "").strip().lower()
     if fmt in XRAY_FORMATS:
         return True

@@ -265,7 +265,8 @@ def test_one_address_serves_each_app_in_its_format(factory):
     token = _seed(factory, None)
     c = _app(factory, _fetch_from([vless("a.example.com")]))
     assert c.get(f"/BulkSub/{token}").mimetype == "text/plain"
-    assert c.get(f"/BulkSub/{token}", headers={"User-Agent": "Happ/2.15"}).mimetype == "text/plain"
+    assert c.get(f"/BulkSub/{token}", headers={"User-Agent": "v2rayN/7.0"}).mimetype == "text/plain"
+    assert c.get(f"/BulkSub/{token}", headers={"User-Agent": "Happ/2.15"}).get_json()[0]["remarks"] == "Lumica Auto"
     incy = c.get(f"/BulkSub/{token}", headers={"User-Agent": "Incy/1.4 (Android)"})
     assert incy.mimetype == "application/json" and incy.get_json()[0]["remarks"] == "Lumica Auto"
     assert c.get(f"/BulkSub/{token}?format=classic", headers={"User-Agent": "Incy/1.4"}).mimetype == "text/plain"
