@@ -46,7 +46,7 @@ _seen_lock = threading.Lock()
 
 
 # HTTP-заголовки не переносят эмодзи напрямую - название идёт в base64 (его читают Happ и Incy)
-PROFILE_TITLE = "♾️ Lumica Multi"
+PROFILE_TITLE = "Lumica Multi"
 PROFILE_TITLE_HEADER = "base64:" + base64.b64encode(PROFILE_TITLE.encode("utf-8")).decode("ascii")
 
 
