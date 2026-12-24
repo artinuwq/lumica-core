@@ -29,7 +29,7 @@ class XraySettings:
     sampling: int = 1
     timeout: str = "3s"
     max_rtt: str = "2s"
-    auto_name: str = "Lumica Auto"
+    auto_name: str = "🌐 Lumica Auto"
     socks_port: int = 10808
     http_port: int = 10809
 

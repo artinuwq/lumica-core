@@ -14,7 +14,7 @@ def _entries(*links):
 
 def test_hysteria2_is_manual_only():
     configs = build_xray_subscription(_entries(VLESS, HY2)).configs
-    assert [c["remarks"] for c in configs] == ["Lumica Auto", "v", "h"]
+    assert [c["remarks"] for c in configs] == ["🌐 Lumica Auto", "v", "h"]
     assert all(o["protocol"] != "hysteria" for o in configs[0]["outbounds"])
     outbound = configs[2]["outbounds"][0]
     assert outbound["settings"] == {"version": 2, "address": "b.example.com", "port": 443}

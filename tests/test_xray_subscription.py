@@ -105,7 +105,7 @@ def test_auto_config_follows_priority_plan():
     ents = entries_for(("p1", [link("a.example.com")]), ("p2", [link("b.example.com"), link("b2.example.com")]))
     sub = build_xray_subscription(ents, ["p2", "p1"])
     auto = sub.configs[0]
-    assert auto["remarks"] == "Lumica Auto" and auto["meta"]["serverDescription"]
+    assert auto["remarks"] == "🌐 Lumica Auto" and auto["meta"]["serverDescription"]
     assert [o["tag"] for o in auto["outbounds"] if o["tag"].startswith("srv-")] == ["srv-0-0", "srv-0-1", "srv-1-0"]
     bal = auto["routing"]["balancers"][0]
     assert bal["fallbackTag"] == "srv-0-0" and bal["selector"] == ["srv-"]
@@ -211,7 +211,7 @@ def test_xray_endpoints_serve_json_array_with_auto_first(factory):
         r = c.get(url)
         data = r.get_json()
         assert r.status_code == 200 and r.mimetype == "application/json" and r.headers["X-Lumica-Plan-Version"]
-        assert data[0]["remarks"] == "Lumica Auto" and len(data) == 3
+        assert data[0]["remarks"] == "🌐 Lumica Auto" and len(data) == 3
         assert data[1]["outbounds"][0]["settings"]["vnext"][0]["address"] == "b.example.com"
     classic = c.get(f"/BulkSub/{token}")
     assert classic.mimetype == "text/plain"   # формат по умолчанию - обычный список
