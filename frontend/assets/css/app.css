@@ -3045,3 +3045,23 @@
 .server-priority-actions #work-client-priority-auto { grid-column: 1 / -1; }
 .ui-sheet-multi-actions { position: sticky; bottom: 0; display: grid; gap: 0.5rem; padding: 0.5rem 0; background: #0b1226; }
 .ui-sheet-multi-actions button:disabled { opacity: 0.5; cursor: default; }
+
+/* Заглушки, пока грузится клиент: карточки на месте, значения пустые. */
+.client-loading .work-panel-tile-value,
+.client-loading .client-skeleton span,
+.client-loading .field-input {
+    color: transparent !important;
+    background: rgba(160, 196, 255, 0.14);
+    border-radius: 8px;
+    animation: client-pulse 1.2s ease-in-out infinite alternate;
+}
+.client-loading .field-input::placeholder { color: transparent; }
+.client-skeleton { display: grid; gap: 0.5rem; }
+.client-skeleton span { height: 0.9rem; width: 40%; }
+.client-skeleton span:last-child { width: 65%; }
+/* нажимать нечего, пока данных нет; «Назад» работает */
+.client-loading button:not(.work-back-btn),
+.client-loading .field-input { pointer-events: none; }
+.client-loading button:not(.work-back-btn) { opacity: 0.5; }
+@keyframes client-pulse { from { opacity: 0.5; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .client-loading * { animation: none !important; } }

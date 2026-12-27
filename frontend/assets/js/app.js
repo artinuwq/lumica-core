@@ -6702,7 +6702,9 @@ const statusCard = document.getElementById("status-card");
                 renderWorkClientOverview(null);
                 return { ok: true, overview: null };
             }
-            const resp = await fetchJson(adminUserOverviewUrl(workState.selectedUserId), false);
+            const userId = workState.selectedUserId;
+            const resp = await fetchJson(adminUserOverviewUrl(userId), false);
+            if (userId !== workState.selectedUserId) return resp;
             renderWorkClientOverview(resp?.overview || null);
             return resp;
         }
@@ -6782,10 +6784,43 @@ const statusCard = document.getElementById("status-card");
                 renderExistingBindings([]);
                 return { bindings: 0 };
             }
-            const resp = await fetchJson(adminUserBindingsUrl(workState.selectedUserId), false);
+            const userId = workState.selectedUserId;
+            const resp = await fetchJson(adminUserBindingsUrl(userId), false);
+            if (userId !== workState.selectedUserId) return { bindings: 0 };
             workState.bindings = Array.isArray(resp?.bindings) ? resp.bindings : [];
             renderExistingBindings(workState.bindings);
             return { bindings: workState.bindings.length };
+        }
+
+        const workClientPages = ["work-client-page", "work-client-connections-page", "work-client-group-page"]
+            .map((id) => document.getElementById(id));
+        let workClientLoadSeq = 0;
+
+        /** Пока грузится клиент, вместо значений - пустые заглушки. */
+        function setWorkClientLoading(loading) {
+            workClientPages.forEach((page) => {
+                page?.classList.toggle("client-loading", loading);
+                page?.setAttribute("aria-busy", String(loading));
+            });
+        }
+
+        /** Убирает всё, что осталось на экране от предыдущего клиента. */
+        function showWorkClientPlaceholders() {
+            priorityEditingUserId = 0;
+            workState.bindings = [];
+            renderWorkClientOverview(null);
+            resetWorkBulkCache();
+            setWorkBulkStatus("");
+            setFormNote(workBindStatusEl, "");
+            setWorkClientActionStatus("");
+            workExistingLinksEl?.replaceChildren(...[0, 1].map(() => {
+                const card = document.createElement("div");
+                card.className = "work-link-item client-skeleton";
+                card.append(document.createElement("span"), document.createElement("span"));
+                return card;
+            }));
+            document.getElementById("work-client-group-list")?.replaceChildren();
+            setWorkClientLoading(true);
         }
 
         async function openWorkClientPage(userId) {
@@ -6795,6 +6830,8 @@ const statusCard = document.getElementById("status-card");
             }
 
             workState.selectedUserId = user.id;
+            const seq = ++workClientLoadSeq;
+            showWorkClientPlaceholders();
             setSelectedWorkClient(user);
             if (workPendingTelegramIdEl) {
                 workPendingTelegramIdEl.value = user?.telegram_id ? String(user.telegram_id) : "";
@@ -6812,16 +6849,22 @@ const statusCard = document.getElementById("status-card");
                 "Выбери клиента из inbound"
             );
             workState.clients = [];
-            if (workInboundSelectEl?.value) {
-                await loadInboundClients(workInboundSelectEl.value);
+            try {
+                await Promise.all([
+                    loadSelectedUserBindings(),
+                    loadSelectedUserOverview(),
+                    // список клиентов inbound нужен не сразу и карточку не задерживает
+                    workInboundSelectEl?.value ? loadInboundClients(workInboundSelectEl.value) : null,
+                ]);
+            } catch (err) {
+                if (seq === workClientLoadSeq) {
+                    renderExistingBindings(workState.bindings);
+                    setWorkClientActionStatus("Не удалось загрузить клиента. Открой карточку ещё раз.", "error");
+                }
+                throw err;
+            } finally {
+                if (seq === workClientLoadSeq) setWorkClientLoading(false);
             }
-            
-            await Promise.all([
-                loadSelectedUserBindings(),
-                loadSelectedUserOverview(),
-                
-                
-            ]);
         }
 
         async function loadInboundClients(panelInboundId) {
