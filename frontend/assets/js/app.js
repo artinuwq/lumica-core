@@ -6456,8 +6456,118 @@ const statusCard = document.getElementById("status-card");
             workClientRoleStatusEl.classList.remove("hidden");
         }
 
+        // ---- Порядок серверов клиента: первый - главный, остальные побочные
+        const priorityBoxEl = document.getElementById("work-client-priority");
+        const priorityListEl = document.getElementById("work-client-priority-list");
+        const priorityNoteEl = document.getElementById("work-client-priority-note");
+        const priorityAutoEl = document.getElementById("work-client-priority-auto");
+        let prioritySaving = false;
+
+        const priorityOrder = () => Array.from(priorityListEl.children, (row) => row.dataset.panelId);
+
+        function labelPriorityRows() {
+            Array.from(priorityListEl.children).forEach((row, index) => {
+                row.querySelector(".server-priority-role").textContent = index ? "Побочный" : "Главный";
+            });
+        }
+
+        function renderServerPriority() {
+            const data = workState.overview?.server_priority;
+            const servers = data?.servers || [];
+            priorityBoxEl.classList.toggle("hidden", servers.length < 2);
+            priorityNoteEl.textContent = data?.manual
+                ? "Порядок задан вручную. Тяни за ≡, чтобы изменить."
+                : "Порядок выбирается автоматически. Перетащи за ≡, чтобы задать свой.";
+            priorityAutoEl.classList.toggle("hidden", !data?.manual);
+            priorityListEl.replaceChildren(...servers.map((server) => {
+                const row = document.createElement("li");
+                row.className = "server-priority-item";
+                row.dataset.panelId = server.panel_id;
+                const handle = document.createElement("button");
+                handle.type = "button";
+                handle.className = "server-priority-handle";
+                handle.textContent = "≡";
+                handle.setAttribute("aria-label", `Переместить «${server.name}» (стрелки вверх и вниз)`);
+                const name = document.createElement("span");
+                name.className = "server-priority-name";
+                name.textContent = server.name;
+                const role = document.createElement("span");
+                role.className = "server-priority-role";
+                row.append(handle, name, role);
+                handle.addEventListener("pointerdown", (event) => startPriorityDrag(event, row, handle));
+                handle.addEventListener("keydown", async (event) => {
+                    const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
+                    if (!step) return;
+                    event.preventDefault();
+                    const rows = Array.from(priorityListEl.children);
+                    const target = rows[rows.indexOf(row) + step];
+                    if (!target || prioritySaving) return;
+                    priorityListEl.insertBefore(row, step < 0 ? target : target.nextSibling);
+                    labelPriorityRows();
+                    await savePriority(priorityOrder());
+                    priorityListEl.querySelector(`[data-panel-id="${server.panel_id}"] button`)?.focus();
+                });
+                return row;
+            }));
+            labelPriorityRows();
+        }
+
+        function startPriorityDrag(event, row, handle) {
+            if (prioritySaving || event.button > 0) return;
+            event.preventDefault();
+            const before = priorityOrder().join();
+            const telegram = window.Telegram?.WebApp;
+            telegram?.disableVerticalSwipes?.(); // иначе свайп вниз сворачивает мини-приложение
+            row.classList.add("dragging");
+            // Слушаем window: строка переезжает в DOM, и захват указателя на ручке бы потерялся.
+            const move = (e) => {
+                if (e.pointerId !== event.pointerId) return;
+                const others = Array.from(priorityListEl.children).filter((item) => item !== row);
+                const next = others.find((item) => {
+                    const box = item.getBoundingClientRect();
+                    return e.clientY < box.top + box.height / 2;
+                }) || null;
+                if (row.nextElementSibling !== next) {
+                    priorityListEl.insertBefore(row, next);
+                    labelPriorityRows();
+                }
+            };
+            const end = (e) => {
+                if (e.pointerId !== event.pointerId) return;
+                window.removeEventListener("pointermove", move);
+                window.removeEventListener("pointerup", end);
+                window.removeEventListener("pointercancel", end);
+                telegram?.enableVerticalSwipes?.();
+                row.classList.remove("dragging");
+                if (e.type === "pointercancel") renderServerPriority();
+                else if (priorityOrder().join() !== before) savePriority(priorityOrder());
+            };
+            window.addEventListener("pointermove", move);
+            window.addEventListener("pointerup", end);
+            window.addEventListener("pointercancel", end);
+        }
+
+        async function savePriority(order) {
+            const userId = Number(workState.selectedUserId || 0);
+            if (!userId) return;
+            prioritySaving = true;
+            try {
+                const result = await withToast("Сохраняем порядок серверов…", "Порядок сохранён",
+                    () => patchJson(adminClientUrl(userId), { server_order: order }));
+                if (Number(workState.selectedUserId) === userId) renderWorkClientOverview(result?.overview || null);
+            } catch (err) {
+                console.error("save server order error:", err);
+                renderServerPriority(); // возвращаем то, что сохранено на сервере
+            } finally {
+                prioritySaving = false;
+            }
+        }
+
+        priorityAutoEl?.addEventListener("click", () => savePriority(null));
+
         function renderWorkClientOverview(overview) {
             workState.overview = overview || null;
+            renderServerPriority();
             const sub = overview?.subscription || null;
             const role = String(overview?.user?.role || "user").trim().toLowerCase();
 

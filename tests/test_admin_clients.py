@@ -51,6 +51,23 @@ SCRIPT = textwrap.dedent(
     out["errors"] = [c.patch(url, json={"telegram_id": "1"}).status_code,
                      c.patch("/api/admin/clients/999", json={}).status_code,
                      c.post("/api/admin/clients", json=[1]).status_code]
+    from lumica.domain.models import Panel, VpnAccount
+    from lumica.services.distribution.service import run_assignment
+    with SessionLocal() as db:
+        for pid in ("a", "b", "c"):
+            db.add(Panel(id=pid, name=pid.upper(), provider="xui", base_url="http://x", auth_type="token", auth_secret_ref="x",
+                         health_status="red" if pid == "a" else "green"))
+            db.add(VpnAccount(user_id=uid, protocol="vless", identifier=pid, status="active",
+                              meta_json={"panel_id": pid}))
+        db.commit()
+    r = c.patch(url, json={"server_order": ["a", "c", "b"]})
+    view = r.get_json()["overview"]["server_priority"]
+    with SessionLocal() as db:
+        run_assignment(db); db.commit()
+    view2 = c.get(f"/api/admin/users/{uid}/overview").get_json()["overview"]["server_priority"]
+    out["order"] = [r.status_code, view["manual"], [s["panel_id"] for s in view2["servers"]]]
+    out["order_bad"] = c.patch(url, json={"server_order": ["a"]}).status_code
+    out["order_auto"] = c.patch(url, json={"server_order": None}).get_json()["overview"]["server_priority"]["manual"]
     print("RESULT" + json.dumps(out))
     """
 )
@@ -69,4 +86,7 @@ def test_client_is_created_and_updated_with_one_request():
         "update": [200, "New", "admin", True, []],
         "update_rollback": [400, "New"],
         "errors": [409, 404, 400],
+        "order": [200, True, ["a", "c", "b"]],
+        "order_bad": 409,
+        "order_auto": False,
     }

@@ -124,7 +124,8 @@ def run_assignment(db, *, now: datetime | None = None, policy: Policy | None = N
         old = previous[uid]
         old_primary = old.current[0] if old.current else None
         rows = {r.panel_id: r for r in db.query(UserServerPriority).filter(UserServerPriority.user_id == uid)}
-        pinned = bool(rows[old_primary].pinned) if old_primary in rows and not change.primary_changed else False
+        # Ручной порядок остаётся ручным, даже если главный сервер убрали у пользователя.
+        pinned = old_primary in rows and bool(rows[old_primary].pinned) and bool(set(old.current) & set(change.order))
         for panel_id, row in rows.items():
             if panel_id not in change.order:
                 db.delete(row)
@@ -193,3 +194,64 @@ def annotate_connections(items: list[dict], plan: PriorityPlan, key: str = "pane
         pos = rank.get(item.get(key))
         item["priority"] = pos
         item["role"] = None if pos is None else ("primary" if pos == 0 else "fallback")
+
+
+def _user_servers(db, user_id: int) -> list[str]:
+    """Серверы пользователя в сохранённом порядке, новые - в конце."""
+    accounts = (
+        db.query(VpnAccount)
+        .filter(VpnAccount.user_id == user_id, VpnAccount.status.in_(("active", "frozen")))
+        .order_by(VpnAccount.id)
+    )
+    ids = [str((a.meta_json or {}).get("panel_id") or "").strip() for a in accounts]
+    known = {row.id for row in db.query(Panel.id)}
+    ids = [i for i in dict.fromkeys(ids) if i in known]
+    saved = [i for i in user_priority(db, user_id) if i in ids]
+    return saved + [i for i in ids if i not in saved]
+
+
+def priority_view(db, user_id: int) -> dict:
+    """Порядок серверов для карточки клиента в админке."""
+    names = {p.id: p.name for p in db.query(Panel)}
+    manual = (
+        db.query(UserServerPriority.id)
+        .filter(UserServerPriority.user_id == user_id, UserServerPriority.pinned.is_(True))
+        .first()
+    )
+    return {
+        "manual": manual is not None,
+        "servers": [{"panel_id": i, "name": names[i]} for i in _user_servers(db, user_id)],
+    }
+
+
+def set_manual_priority(db, user_id: int, order: list[str] | None, *, now: datetime | None = None) -> None:
+    """Задаёт порядок вручную (первый - главный). None - вернуть автоматический выбор."""
+    rows = {r.panel_id: r for r in db.query(UserServerPriority).filter(UserServerPriority.user_id == user_id)}
+    if order is None:
+        for row in rows.values():
+            row.pinned = False
+        db.flush()
+        return
+    if sorted(order) != sorted(_user_servers(db, user_id)):
+        raise ValueError("Список серверов изменился. Обновите страницу и повторите.")
+    old_primary = next((r.panel_id for r in sorted(rows.values(), key=lambda r: r.position)), None)
+    for panel_id, row in rows.items():
+        if panel_id not in order:
+            db.delete(row)
+    for position, panel_id in enumerate(order):
+        row = rows.get(panel_id)
+        if row is None:
+            row = UserServerPriority(user_id=user_id, panel_id=panel_id)
+            db.add(row)
+        row.position = position
+        row.pinned = position == 0
+        if position == 0 and (old_primary != panel_id or row.primary_since is None):
+            row.primary_since = now or datetime.now(timezone.utc)
+    if order:
+        primary_changed = old_primary != order[0]
+        db.add(ServerAssignmentEvent(
+            user_id=user_id, action="moved" if primary_changed else "reordered", reason="manual",
+            from_panel=old_primary if primary_changed else None,
+            to_panel=order[0] if primary_changed else None,
+        ))
+    db.flush()

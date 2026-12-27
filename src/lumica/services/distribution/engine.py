@@ -135,9 +135,11 @@ def plan_assignments(
                 reason = "failure"
                 set_primary(u.user_id, primary, alt)
         # недоступные резервы - в конец, остальное без изменений (стабильно)
-        head, tail = order[:1], order[1:]
-        tail = [p for p in tail if srv[p].available] + [p for p in tail if not srv[p].available]
-        orders[u.user_id] = head + tail
+        # (порядок, заданный вручную, не переставляем)
+        if not u.pinned:
+            head, tail = order[:1], order[1:]
+            order = head + [p for p in tail if srv[p].available] + [p for p in tail if not srv[p].available]
+        orders[u.user_id] = order
         reasons[u.user_id] = reason
 
     # Перебалансировка только перегруженных серверов, в пределах бюджета.

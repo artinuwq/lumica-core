@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from lumica.services.distribution.service import priority_view
+
 def build_auth_helpers(deps):
     # Transitional dependency injection: helpers still depend on
     # legacy names while extraction to service classes continues.
@@ -127,6 +129,7 @@ def build_auth_helpers(deps):
             administered_groups.append({"id": admin_group.id, "name": admin_group.name, "members": member_rows})
 
         return {
+            "server_priority": priority_view(db, user.id),
             "group": group_info,
             "administered_groups": administered_groups,
             "user": {

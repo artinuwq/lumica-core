@@ -3026,3 +3026,21 @@
             overflow-wrap: anywhere;
         }
 
+
+/* Порядок серверов клиента: первый - главный, перетаскивание за ручку. */
+.server-priority { display: grid; gap: 0.5rem; }
+.server-priority.hidden { display: none; }
+.server-priority-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
+.server-priority-item {
+    display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.8rem 0.35rem 0.25rem;
+    border: 1px solid rgba(120, 171, 255, 0.2); border-radius: 12px; background: #0d1730;
+}
+.server-priority-item:first-child { border-color: #84e3ff; background: #142b52; }
+.server-priority-item.dragging { position: relative; z-index: 1; box-shadow: 0 10px 22px rgba(0, 0, 0, 0.5); }
+.server-priority-handle {
+    min-width: 44px; min-height: 44px; border: 0; background: none; color: rgba(221, 235, 255, 0.72);
+    font-size: 1.2rem; cursor: grab; touch-action: none; user-select: none;
+}
+.server-priority-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+.server-priority-role { font-size: 0.8rem; color: rgba(221, 235, 255, 0.72); }
+.server-priority-item:first-child .server-priority-role { color: #84e3ff; font-weight: 700; }

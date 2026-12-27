@@ -13,6 +13,7 @@ from flask import jsonify, request
 from lumica.domain.models import Group, User, VpnAccount
 from lumica.infra.db import SessionLocal
 from lumica.services import subscription_updates, user_provisioning
+from lumica.services.distribution.service import set_manual_priority
 from lumica.services.user_audit import record_user_event
 
 SUBSCRIPTION_KEYS = (
@@ -184,6 +185,18 @@ def register_admin_client_routes(app, *, deps, apply_identity, bind_client, bind
                                 action="user_role_changed", changes={"from": user.role, "to": role})
                             user.role = role
                     _subscription(db, auth, user, body, notices, is_new=False)
+                    if "server_order" in body:
+                        order = body["server_order"]
+                        if order is not None and not (
+                                isinstance(order, list) and all(isinstance(i, str) for i in order)):
+                            raise _Abort("server_order должен быть списком id серверов или null")
+                        try:
+                            set_manual_priority(db, user.id, order)
+                        except ValueError as exc:
+                            raise _Abort(str(exc), 409)
+                        record_user_event(
+                            db, actor_user_id=auth["user_id"], subject_user_id=user.id,
+                            action="server_priority_changed", changes={"order": order})
                 members = _add_members(db, auth, user, body.get("members", []), notices)
                 saved_id = user.id
                 targets = [(saved_id, body)] + [(member.id, data) for member, data in members]
