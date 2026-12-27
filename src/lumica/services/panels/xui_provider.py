@@ -114,6 +114,10 @@ class XuiProvider(PanelProvider):
                 snapshot[key] = None
         return snapshot
 
+    def online_clients(self, panel: Panel, auth: dict) -> list[str]:
+        rows = _api_object(self._client(panel, auth).get_online_clients())
+        return [str(name) for name in rows] if isinstance(rows, list) else []
+
     def list_inbounds(self, panel: Panel, auth: dict) -> list[dict]:
         return self._client(panel, auth).get_inbounds()
 

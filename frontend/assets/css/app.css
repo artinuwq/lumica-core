@@ -3065,3 +3065,16 @@
 .client-loading button:not(.work-back-btn) { opacity: 0.5; }
 @keyframes client-pulse { from { opacity: 0.5; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .client-loading * { animation: none !important; } }
+
+.work-online-dot {
+    display: inline-block;
+    align-self: center;
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: #8b8f97;
+}
+
+.work-online-dot.online {
+    background: #2ecc71;
+}

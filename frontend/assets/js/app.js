@@ -3526,6 +3526,36 @@ const statusCard = document.getElementById("status-card");
             frozen: ["❄️", "Заморожена"],
         };
 
+        let onlineUserIds = new Set();
+        let onlineRequestRunning = false;
+
+        function paintOnlineDot(dot, online) {
+            const label = online ? "В сети" : "Не в сети";
+            dot.classList.toggle("online", online);
+            dot.title = label;
+            dot.setAttribute("aria-label", label);
+        }
+
+        /** Обновляет только точки, чтобы список не перерисовывался и не прыгала прокрутка. */
+        async function refreshOnline() {
+            if (onlineRequestRunning || document.hidden || getActiveWorkPageId() !== "work-clients-page") return;
+            onlineRequestRunning = true;
+            try {
+                const payload = await fetchJson("/api/admin/online", true);
+                if (!payload) return;
+                onlineUserIds = new Set(payload.user_ids || []);
+                workClientCardsEl.querySelectorAll(".work-client-card").forEach((card) => {
+                    const dot = card.querySelector(".work-online-dot");
+                    if (dot) paintOnlineDot(dot, onlineUserIds.has(Number(card.dataset.userId)));
+                });
+            } catch (err) {
+                console.error("load online error:", err);
+            } finally {
+                onlineRequestRunning = false;
+            }
+        }
+        setInterval(refreshOnline, 30000);
+
         function buildClientCard(user, { member = false } = {}) {
             const card = document.createElement("button");
             card.type = "button";
@@ -3554,6 +3584,11 @@ const statusCard = document.getElementById("status-card");
             };
             addMark(SUBSCRIPTION_TYPE_MARKS[user.subscription_type]);
             addMark(SUBSCRIPTION_STATUS_MARKS[clientStatusKey(user)]);
+            const dot = document.createElement("span");
+            dot.className = "work-online-dot";
+            dot.setAttribute("role", "img");
+            paintOnlineDot(dot, onlineUserIds.has(user.id));
+            marks.appendChild(dot);   // всегда последней - самое правое место
             head.appendChild(marks);
 
             const sub = document.createElement("div");
@@ -7074,6 +7109,9 @@ const statusCard = document.getElementById("status-card");
                     console.error("load system settings error:", err);
                     setWorkSettingsStatus(err?.message || "Не удалось загрузить настройки", "error");
                 });
+            }
+            if (next === "work-clients-page") {
+                refreshOnline();
             }
             if (next === "work-client-devices-page") {
                 loadDevices();
