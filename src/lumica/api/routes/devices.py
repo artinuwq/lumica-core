@@ -1,4 +1,4 @@
-"""Админка: раздел «Устройства»."""
+"""Админка: устройства в карточке клиента."""
 
 from __future__ import annotations
 
@@ -12,11 +12,12 @@ def register_device_routes(app, deps):
     session_factory = deps["SessionLocal"]
     auth_context = deps["_auth_context"]
 
-    def _load(db):
+    def _load(db, user_id):
         users = {u.id: str(u.name or u.username or f"#{u.id}") for u in db.query(User)}
         servers = {p.id: p.name for p in db.query(Panel)}
         servers[device_service.BULK_SOURCE] = "Мультиподписка"
-        records = db.query(DeviceRecord).order_by(DeviceRecord.last_seen.desc()).all()
+        records = db.query(DeviceRecord).filter(DeviceRecord.user_id == user_id).order_by(
+            DeviceRecord.last_seen.desc()).all()
         return users, servers, records
 
     def _record(row, users, servers):
@@ -34,9 +35,12 @@ def register_device_routes(app, deps):
         _, err = auth_context(require_role="admin")
         if err:
             return err
+        user_id = request.args.get("user_id", type=int)
+        if user_id is None:
+            return jsonify({"ok": False, "error": "user_id is required"}), 400
         with session_factory() as db:
-            users, servers, records = _load(db)
-            auto = {d.id: d.auto_merged for d in db.query(Device)}
+            users, servers, records = _load(db, user_id)
+            auto = {d.id: d.auto_merged for d in db.query(Device).filter(Device.user_id == user_id)}
             raw = [_record(r, users, servers) for r in records]
         grouped: dict[int, list[dict]] = {}
         for item in raw:

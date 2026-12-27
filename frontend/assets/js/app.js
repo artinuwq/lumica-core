@@ -186,6 +186,7 @@ const statusCard = document.getElementById("status-card");
         const workClientRemoveMemberBtnEl = document.getElementById("work-client-remove-member-btn");
         const workClientMemberNoteEl = document.getElementById("work-client-member-note");
         const workClientGroupBtnEl = document.getElementById("work-client-group-btn");
+        const workClientDevicesBtnEl = document.getElementById("work-client-devices-btn");
         const workClientGroupListEl = document.getElementById("work-client-group-list");
         const workClientExtendLifetimeNoteEl = document.getElementById("work-client-extend-lifetime-note");
         const workSubDateBtnEl = document.getElementById("work-sub-date-btn");
@@ -557,6 +558,7 @@ const statusCard = document.getElementById("status-card");
             ["work-client-page", "Клиент"],
             ["work-client-connections-page", "Подписки"],
             ["work-client-group-page", "Группа"],
+            ["work-client-devices-page", "Устройства"],
         ]);
         const menuContextTitleByScreen = new Map([
             ["screen-connections", "Подключения"],
@@ -3201,13 +3203,13 @@ const statusCard = document.getElementById("status-card");
             if (!workClientActionsRowEl || !workClientNavRowEl) return;
             if (memberMode) {
                 workClientActionsRowEl.replaceChildren(workClientActionsBtnEl, workClientSubscriptionsBtnEl);
-                workClientNavRowEl.replaceChildren(workClientToAdminBtnEl);
+                workClientNavRowEl.replaceChildren(workClientDevicesBtnEl, workClientToAdminBtnEl);
                 workClientExtendBtnEl?.classList.add("hidden");
                 workClientGroupBtnEl?.classList.add("hidden");
                 workClientToAdminBtnEl?.classList.remove("hidden");
             } else {
                 workClientActionsRowEl.replaceChildren(workClientActionsBtnEl, workClientExtendBtnEl);
-                workClientNavRowEl.replaceChildren(workClientSubscriptionsBtnEl, workClientGroupBtnEl);
+                workClientNavRowEl.replaceChildren(workClientSubscriptionsBtnEl, workClientGroupBtnEl, workClientDevicesBtnEl);
                 workClientExtendBtnEl?.classList.remove("hidden");
                 workClientToAdminBtnEl?.classList.add("hidden");
             }
@@ -6897,7 +6899,6 @@ const statusCard = document.getElementById("status-card");
 
 
         const devicesState = { devices: [], records: [], raw: false, merging: false, selected: new Set() };
-        const devicesSearchEl = document.getElementById("work-devices-search");
         const devicesListEl = document.getElementById("work-devices-list");
         const devicesStatusEl = document.getElementById("work-devices-status");
         const devicesRawBtnEl = document.getElementById("work-devices-raw-btn");
@@ -6906,9 +6907,14 @@ const statusCard = document.getElementById("status-card");
         async function loadDevices() {
             devicesState.merging = false;
             devicesState.selected.clear();
+            const userId = workState.selectedUserId;
+            devicesState.devices = [];
+            devicesState.records = [];
+            devicesListEl.innerHTML = "";
             devicesStatusEl.textContent = "Загружаем…";
             try {
-                const payload = await fetchJson("/api/admin/devices");
+                const payload = await fetchJson(`/api/admin/devices?user_id=${Number(userId)}`);
+                if (workState.selectedUserId !== userId) return;  // уже открыт другой клиент
                 devicesState.devices = payload.devices || [];
                 devicesState.records = payload.records || [];
                 devicesStatusEl.textContent = "";
@@ -6933,10 +6939,7 @@ const statusCard = document.getElementById("status-card");
             devicesMergeBtnEl.classList.toggle("hidden", raw);
             devicesMergeBtnEl.textContent = !merging ? "Объединить"
                 : selected.size > 1 ? `Объединить выбранные: ${selected.size}` : "Отмена";
-            const query = devicesSearchEl.value.trim().toLowerCase();
-            const rows = (raw ? devicesState.records : devicesState.devices).filter((row) =>
-                [row.user_name, row.model, row.os, row.app, ...(row.apps || [])]
-                    .join(" ").toLowerCase().includes(query));
+            const rows = raw ? devicesState.records : devicesState.devices;
             devicesListEl.innerHTML = "";
             const line = (parent, className, text) => {
                 const el = document.createElement("div");
@@ -6950,7 +6953,7 @@ const statusCard = document.getElementById("status-card");
                 const item = document.createElement("div");
                 item.className = "work-link-item";
                 const mark = merging && selected.has(row.id) ? "✓ " : "";
-                line(item, "work-link-item-title", `${mark}${row.model || "Неизвестное устройство"} · ${row.user_name}`);
+                line(item, "work-link-item-title", `${mark}${row.model || "Неизвестное устройство"}`);
                 line(item, "work-link-item-sub", [row.os, row.os_version].filter(Boolean).join(" "));
                 line(item, "work-link-item-sub", raw
                     ? `${row.server} · ${row.user_agent || "—"} · HWID ${row.fingerprint}`
@@ -6979,7 +6982,6 @@ const statusCard = document.getElementById("status-card");
             });
         }
 
-        devicesSearchEl?.addEventListener("input", renderDevices);
         devicesRawBtnEl?.addEventListener("click", () => {
             devicesState.raw = !devicesState.raw;
             devicesState.merging = false;
@@ -7035,7 +7037,7 @@ const statusCard = document.getElementById("status-card");
                 const activeTab = next === "work-sub-settings-page" ? next : next.includes("panel") || next.includes("inbound")
                     ? "work-panels-page"
                     : (next === "work-admin-page" || next.startsWith("work-broadcast") || next.startsWith("work-finance")
-                        || next === "work-applications-page" || next === "work-devices-page" || (applicationMode && next.startsWith("work-user-")))
+                        || next === "work-applications-page" || (applicationMode && next.startsWith("work-user-")))
                         ? "work-admin-page"
                         : "work-clients-page";
                 adminPageButtons.forEach((button) => {
@@ -7073,7 +7075,7 @@ const statusCard = document.getElementById("status-card");
                     setWorkSettingsStatus(err?.message || "Не удалось загрузить настройки", "error");
                 });
             }
-            if (next === "work-devices-page") {
+            if (next === "work-client-devices-page") {
                 loadDevices();
             }
             if (next === "work-sub-settings-page") {
