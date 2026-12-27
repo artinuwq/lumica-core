@@ -186,6 +186,11 @@ class XuiProvider(PanelProvider):
             rows = []
         return [self._normalize_panel_client(item) for item in rows if item.get("email")]
 
+    def list_client_hwids(self, panel: Panel, auth: dict, email: str) -> list[dict]:
+        payload = self._client(panel, auth).client_hwids(email)
+        rows = self._unwrap_clients_payload(payload)
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
     def get_panel_client(self, panel: Panel, auth: dict, email: str) -> dict | None:
         wanted = str(email or "").strip()
         found: dict | None = None

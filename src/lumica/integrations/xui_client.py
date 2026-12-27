@@ -460,6 +460,12 @@ class XUIClient:
             suffixes = [f"{s}?{query}" for s in suffixes]
         return self._clients_request("GET", suffixes)
 
+    def client_hwids(self, email: str) -> Any:
+        """Устройства подписки клиента (3x-ui 3.9.0+). Ручка у панели именно POST."""
+        name = quote(email, safe="")
+        suffixes = [f"/panel/api/clients/hwids/{name}", f"/api/clients/hwids/{name}", f"/clients/hwids/{name}"]
+        return self._clients_request("POST", suffixes)
+
     def clients_list_paged(self, **params: Any) -> Any:
         clean = {k: v for k, v in params.items() if v not in (None, "")}
         query = urlencode(clean)

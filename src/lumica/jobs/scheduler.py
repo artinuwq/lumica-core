@@ -18,6 +18,7 @@ from lumica.infra.bootstrap import bootstrap_runtime
 from lumica.infra.db import SessionLocal
 from lumica.jobs.assignment import run_user_assignment
 from lumica.jobs.bulk_refresh import run_bulk_refresh
+from lumica.jobs.device_sync import run_device_sync
 from lumica.jobs.load_sampler import run_load_sampling
 from lumica.jobs.expire_subscriptions import run_expire_subscriptions
 from lumica.jobs.panel_monitor import run_panel_monitoring
@@ -111,6 +112,7 @@ def build_jobs(registry: PanelRegistry) -> list[ScheduledJob]:
     assign_interval = max(60, int(os.getenv("ASSIGNMENT_INTERVAL_SEC", "300")))
     bulk_interval = max(60, int(os.getenv("BULK_REFRESH_INTERVAL_SEC", "300")))
     reminders_interval = max(300, int(os.getenv("REMINDERS_INTERVAL_SEC", "600")))
+    devices_interval = max(120, int(os.getenv("DEVICE_SYNC_INTERVAL_SEC", "600")))
     return [
         ScheduledJob("синхронизация панелей", sync_interval, lambda: _sync_panels(registry)),
         ScheduledJob("истечение подписок", expire_interval, run_expire_subscriptions),
@@ -121,6 +123,7 @@ def build_jobs(registry: PanelRegistry) -> list[ScheduledJob]:
         ScheduledJob("обновление Bulk-подписок", bulk_interval, run_bulk_refresh),
         ScheduledJob("замеры нагрузки серверов", sample_interval, lambda: run_load_sampling(registry)),
         ScheduledJob("распределение пользователей", assign_interval, run_user_assignment),
+        ScheduledJob("сбор устройств", devices_interval, lambda: run_device_sync(registry)),
     ]
 
 

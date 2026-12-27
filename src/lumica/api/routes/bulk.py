@@ -30,6 +30,7 @@ from lumica.services.bulk.service import (
 from dataclasses import replace
 
 from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription, supports_flat_vless
+from lumica.services.devices import record_bulk_request
 from lumica.services.distribution.service import annotate_connections, priority_plan
 from lumica.services.panel_sub import (
     refresh_panel_sub_settings,
@@ -125,6 +126,13 @@ def register_bulk_routes(app, deps):
             has_sources = has_bulk_sources(db, user_id) if not entries else True
             meta_headers = metadata_headers(db, user_id, request.headers.get("User-Agent", ""))
             db.commit()
+        # Отдельная сессия: сбой учёта устройств не должен ломать выдачу подписки.
+        try:
+            with session_factory() as db:
+                if record_bulk_request(db, user_id, request.headers, request.remote_addr):
+                    db.commit()
+        except Exception:  # noqa: BLE001
+            logger.warning("bulk: не удалось записать устройство пользователя %s", user_id, exc_info=True)
         if not entries:
             # Пустой 200 приложение воспримет как «в подписке нет серверов» и сотрёт список.
             if not has_sources:

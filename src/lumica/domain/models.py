@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 
@@ -649,3 +649,43 @@ class ServerAssignmentEvent(Base, TimestampMixin):
     reason = Column(String(16), nullable=False)
     from_panel = Column(String(36), nullable=True)
     to_panel = Column(String(36), nullable=True)
+class Device(Base):
+    """Устройство после объединения записей."""
+    __tablename__ = "devices"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    auto_merged = Column(Boolean, nullable=False, default=False, server_default=text("0"))
+
+
+class DeviceRecord(Base):
+    """Сырая запись: один HWID на одном источнике (панель или мультиподписка)."""
+    __tablename__ = "device_records"
+    __table_args__ = (UniqueConstraint("user_id", "source", "fingerprint", name="uq_device_record"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    device_id = Column(Integer, ForeignKey("devices.id", ondelete="SET NULL"), nullable=True)
+    source = Column(String(128), nullable=False)
+    fingerprint = Column(String(64), nullable=False)
+    app = Column(String(32), nullable=True)
+    user_agent = Column(String(512), nullable=True)
+    device_os = Column(String(512), nullable=True)
+    os_version = Column(String(512), nullable=True)
+    device_model = Column(String(512), nullable=True)
+    ips = Column(JSON, nullable=True)
+    first_seen = Column(BigInteger, nullable=False)
+    last_seen = Column(BigInteger, nullable=False)
+
+
+class DeviceSplit(Base):
+    """Два отпечатка, которые админ разделил вручную."""
+    __tablename__ = "device_splits"
+    __table_args__ = (UniqueConstraint("user_id", "fingerprint_a", "fingerprint_b", name="uq_device_split"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    fingerprint_a = Column(String(64), nullable=False)
+    fingerprint_b = Column(String(64), nullable=False)
+
+

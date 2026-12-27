@@ -6896,6 +6896,108 @@ const statusCard = document.getElementById("status-card");
         }
 
 
+        const devicesState = { devices: [], records: [], raw: false, merging: false, selected: new Set() };
+        const devicesSearchEl = document.getElementById("work-devices-search");
+        const devicesListEl = document.getElementById("work-devices-list");
+        const devicesStatusEl = document.getElementById("work-devices-status");
+        const devicesRawBtnEl = document.getElementById("work-devices-raw-btn");
+        const devicesMergeBtnEl = document.getElementById("work-devices-merge-btn");
+
+        async function loadDevices() {
+            devicesState.merging = false;
+            devicesState.selected.clear();
+            devicesStatusEl.textContent = "Загружаем…";
+            try {
+                const payload = await fetchJson("/api/admin/devices");
+                devicesState.devices = payload.devices || [];
+                devicesState.records = payload.records || [];
+                devicesStatusEl.textContent = "";
+                renderDevices();
+            } catch (err) {
+                devicesStatusEl.textContent = err?.message || "Не удалось загрузить устройства";
+            }
+        }
+
+        async function changeDevices(url, body) {
+            try {
+                await postJson(url, body);
+                await loadDevices();
+            } catch (err) {
+                devicesStatusEl.textContent = err?.message || "Не удалось сохранить";
+            }
+        }
+
+        function renderDevices() {
+            const { raw, merging, selected } = devicesState;
+            devicesRawBtnEl.textContent = raw ? "Объединённые" : "Сырые данные";
+            devicesMergeBtnEl.classList.toggle("hidden", raw);
+            devicesMergeBtnEl.textContent = !merging ? "Объединить"
+                : selected.size > 1 ? `Объединить выбранные: ${selected.size}` : "Отмена";
+            const query = devicesSearchEl.value.trim().toLowerCase();
+            const rows = (raw ? devicesState.records : devicesState.devices).filter((row) =>
+                [row.user_name, row.model, row.os, row.app, ...(row.apps || [])]
+                    .join(" ").toLowerCase().includes(query));
+            devicesListEl.innerHTML = "";
+            const line = (parent, className, text) => {
+                const el = document.createElement("div");
+                el.className = className;
+                el.textContent = text;
+                parent.appendChild(el);
+            };
+            if (!rows.length) line(devicesListEl, "work-empty", "Устройств пока нет.");
+            const date = (ms) => (ms ? new Date(ms).toLocaleString("ru-RU") : "—");
+            rows.forEach((row) => {
+                const item = document.createElement("div");
+                item.className = "work-link-item";
+                const mark = merging && selected.has(row.id) ? "✓ " : "";
+                line(item, "work-link-item-title", `${mark}${row.model || "Неизвестное устройство"} · ${row.user_name}`);
+                line(item, "work-link-item-sub", [row.os, row.os_version].filter(Boolean).join(" "));
+                line(item, "work-link-item-sub", raw
+                    ? `${row.server} · ${row.user_agent || "—"} · HWID ${row.fingerprint}`
+                    : `${row.apps.join(", ") || "—"} · ${row.servers.join(", ")}`);
+                line(item, "work-link-item-sub", `с ${date(row.first_seen)} по ${date(row.last_seen)}`);
+                if (!raw && row.auto_merged) line(item, "work-link-item-sub", "Объединено автоматически");
+                if (!raw && merging) {
+                    item.classList.add("work-link-item-clickable");
+                    item.addEventListener("click", () => {
+                        if (!selected.delete(row.id)) selected.add(row.id);
+                        renderDevices();
+                    });
+                } else if (!raw && row.hwid_count > 1) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "work-btn work-btn-center";
+                    btn.textContent = "Разделить";
+                    btn.addEventListener("click", () => {
+                        if (window.confirm("Разделить на отдельные устройства?")) {
+                            changeDevices(`/api/admin/devices/${row.id}/split`);
+                        }
+                    });
+                    item.appendChild(btn);
+                }
+                devicesListEl.appendChild(item);
+            });
+        }
+
+        devicesSearchEl?.addEventListener("input", renderDevices);
+        devicesRawBtnEl?.addEventListener("click", () => {
+            devicesState.raw = !devicesState.raw;
+            devicesState.merging = false;
+            devicesState.selected.clear();
+            renderDevices();
+        });
+        devicesMergeBtnEl?.addEventListener("click", () => {
+            if (devicesState.merging && devicesState.selected.size > 1) {
+                if (window.confirm("Объединить выбранные устройства?")) {
+                    changeDevices("/api/admin/devices/merge", { device_ids: [...devicesState.selected] });
+                }
+                return;
+            }
+            devicesState.merging = !devicesState.merging;
+            devicesState.selected.clear();
+            renderDevices();
+        });
+
         async function switchWorkPage(target) {
             closeWorkSheets();
             let next = target || "work-menu-page";
@@ -6933,7 +7035,7 @@ const statusCard = document.getElementById("status-card");
                 const activeTab = next === "work-sub-settings-page" ? next : next.includes("panel") || next.includes("inbound")
                     ? "work-panels-page"
                     : (next === "work-admin-page" || next.startsWith("work-broadcast") || next.startsWith("work-finance")
-                        || next === "work-applications-page" || (applicationMode && next.startsWith("work-user-")))
+                        || next === "work-applications-page" || next === "work-devices-page" || (applicationMode && next.startsWith("work-user-")))
                         ? "work-admin-page"
                         : "work-clients-page";
                 adminPageButtons.forEach((button) => {
@@ -6970,6 +7072,9 @@ const statusCard = document.getElementById("status-card");
                     console.error("load system settings error:", err);
                     setWorkSettingsStatus(err?.message || "Не удалось загрузить настройки", "error");
                 });
+            }
+            if (next === "work-devices-page") {
+                loadDevices();
             }
             if (next === "work-sub-settings-page") {
                 loadSubscriptionSettings();

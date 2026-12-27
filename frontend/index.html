@@ -466,11 +466,27 @@
                                     <span class="work-action-link-label">Финансы</span>
                                     <span class="work-action-link-chevron" aria-hidden="true">›</span>
                                 </button>
+                                <button type="button" class="work-action-link" data-work-nav="work-devices-page">
+                                    <span class="work-action-link-label">Устройства</span>
+                                    <span class="work-action-link-chevron" aria-hidden="true">›</span>
+                                </button>
                                 <button id="work-admin-notifications-btn" type="button" class="work-action-link">
                                     <span class="work-action-link-label">Уведомления</span>
                                     <span class="work-action-link-chevron" aria-hidden="true">›</span>
                                 </button>
                             </div>
+                        </section>
+
+                        <section id="work-devices-page" class="work-page hidden">
+                            <div class="work-page-head">
+                                <button class="work-back-btn" data-work-back="work-admin-page">← Назад</button>
+                                <div class="work-page-title">Устройства</div>
+                            </div>
+                            <input id="work-devices-search" class="field-input" type="search" placeholder="Пользователь, модель или приложение">
+                            <button id="work-devices-raw-btn" type="button" class="work-btn work-btn-center">Сырые данные</button>
+                            <button id="work-devices-merge-btn" type="button" class="work-btn work-btn-center">Объединить</button>
+                            <div id="work-devices-status" class="work-note" role="status"></div>
+                            <div id="work-devices-list" class="work-links-list"></div>
                         </section>
 
                         <section id="work-sub-settings-page" class="work-page hidden">
