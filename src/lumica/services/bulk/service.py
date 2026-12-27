@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 import requests
 
 from lumica.domain.models import BulkLink, BulkSourceCache, Panel, Subscription, VpnAccount
+from lumica.services.access import access_subscription
 from lumica.services.bulk.metadata import parse_userinfo
 from lumica.services.bulk.diagnose import ClientFacts, client_facts, failure_hint
 from lumica.services.bulk.builder import (
@@ -507,12 +508,7 @@ def find_user_by_token(db, token: str) -> int | None:
 def has_active_subscription(db, user_id: int) -> bool:
     """Те же условия, что у публичной ссылки (последняя подписка lifetime либо
     active и не истекла), но без побочных записей в БД - для бота и админки."""
-    sub = (
-        db.query(Subscription)
-        .filter(Subscription.user_id == user_id)
-        .order_by(Subscription.id.desc())
-        .first()
-    )
+    sub = access_subscription(db, user_id)
     if sub is None:
         return False
     status = (sub.status or "").strip().lower()
