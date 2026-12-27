@@ -221,6 +221,22 @@ const statusCard = document.getElementById("status-card");
             types: new Set(), days: new Set(), payment: new Set(), status: new Set(), servers: new Set(),
             priceMin: "", priceMax: "",
         });
+        // Настройка отображения, не фильтр: сброс фильтров её не трогает, хранится на этом устройстве.
+        const PRIVACY_KEY = "lumica.hideIdentifiers";
+        let privacyMode = false;
+        try { privacyMode = localStorage.getItem(PRIVACY_KEY) === "1"; } catch (_e) { /* хранилище недоступно */ }
+
+        /** Юзернейм или Telegram ID с учётом настройки «глазик». */
+        function privateText(value) {
+            return privacyMode && value ? "••••" : value;
+        }
+
+        function personName(user, fallback = "") {
+            if (user?.name) return user.name;
+            const username = String(user?.username || "").replace(/^@/, "");
+            return username ? privateText(username) : fallback;
+        }
+
         const clientFilters = newClientFilters();
         const recipientFilters = newClientFilters();  // свои фильтры на экране выбора получателей
         // Какие страницы умеют фильтры (долгое нажатие на капсулу) и как перерисовать их список.
@@ -3167,7 +3183,7 @@ const statusCard = document.getElementById("status-card");
                 workClientMemberNoteEl.classList.toggle("hidden", !memberMode);
                 workClientMemberNoteEl.textContent = memberMode
                     ? (group?.admin_name
-                        ? `Участник группы пользователя «${group.admin_name}»`
+                        ? `Участник группы пользователя «${personName((workState.users || []).find((u) => u.id === group.admin_user_id), group.admin_name)}»`
                         : `Участник группы «${group?.name || group?.id || ""}»`)
                     : "";
             }
@@ -3264,13 +3280,16 @@ const statusCard = document.getElementById("status-card");
                     item.className = "work-link-item work-link-item-clickable";
                     const title = document.createElement("div");
                     title.className = "work-link-item-title";
-                    title.textContent = member?.name || member?.username || `Клиент #${member?.id}`;
+                    title.textContent = personName(member, `Клиент #${member?.id}`);
                     const sub = document.createElement("div");
                     sub.className = "work-link-item-sub";
                     const statusRaw = normalizeSubscriptionStatus(member?.subscription_status);
+                    const statusLabel = member?.is_frozen ? "Заморожена" : SUBSCRIPTION_STATUS_LABELS[statusRaw];
+                    const connections = Number(member?.connections_count) || 0;
                     sub.textContent = [
-                        member?.username ? `@${member.username}` : "",
-                        SUBSCRIPTION_STATUS_LABELS[statusRaw] || "нет подписки",
+                        member?.username ? `@${privateText(member.username)}` : "",
+                        statusLabel || (connections ? "" : "нет подписки"),
+                        connections ? `подписок: ${connections}` : "",
                     ].filter(Boolean).join(" · ");
                     item.appendChild(title);
                     item.appendChild(sub);
@@ -3567,7 +3586,7 @@ const statusCard = document.getElementById("status-card");
 
             const title = document.createElement("div");
             title.className = "work-client-card-title";
-            title.textContent = user.name || user.username || `Клиент #${user.id}`;
+            title.textContent = personName(user, `Клиент #${user.id}`);
             head.appendChild(title);
 
             // Метки - эмодзи у правого края карточки, того же размера, что и имя.
@@ -3594,7 +3613,7 @@ const statusCard = document.getElementById("status-card");
             const sub = document.createElement("div");
             sub.className = "work-client-card-sub";
             const username = String(user.username || "").replace(/^@/, "");
-            sub.textContent = `${username ? `@${username}` : "без username"} · ID ${user.telegram_id || "—"}`;
+            sub.textContent = `${username ? `@${privateText(username)}` : "без username"} · ID ${privateText(user.telegram_id) || "—"}`;
 
             card.appendChild(head);
             card.appendChild(sub);
@@ -3625,7 +3644,7 @@ const statusCard = document.getElementById("status-card");
             entries.forEach(({ groupId, items, admin }) => {
                 const header = document.createElement("div");
                 header.className = "work-client-group-header";
-                const adminName = admin?.name || admin?.username || "";
+                const adminName = personName(admin);
                 header.textContent = groupId ? `Семья ${adminName}`.trim() : "Без группы";
                 workClientCardsEl.appendChild(header);
                 const ordered = [
@@ -3815,6 +3834,20 @@ const statusCard = document.getElementById("status-card");
             activeFilters().priceMax = workFilterPriceMaxEl.value.trim();
             onClientFiltersChanged();
         });
+        const workPrivacyToggleEl = document.getElementById("work-privacy-toggle");
+
+        function applyPrivacyMode() {
+            workPrivacyToggleEl?.classList.toggle("active", privacyMode);
+            workPrivacyToggleEl?.setAttribute("aria-pressed", String(privacyMode));
+            document.body.classList.toggle("hide-identifiers", privacyMode);
+        }
+        applyPrivacyMode();
+        workPrivacyToggleEl?.addEventListener("click", () => {
+            privacyMode = !privacyMode;
+            try { localStorage.setItem(PRIVACY_KEY, privacyMode ? "1" : "0"); } catch (_e) { /* только до перезагрузки */ }
+            applyPrivacyMode();
+            filterContexts[activeFilterPage]?.rerender();
+        });
         workFilterResetEl?.addEventListener("click", () => resetClientFilters());
         workClientFilterSummaryResetEl?.addEventListener("click", () => resetClientFilters("work-clients-page"));
         workRecipientFilterSummaryResetEl?.addEventListener("click", () => resetClientFilters("work-broadcast-recipients-page"));
@@ -3828,11 +3861,11 @@ const statusCard = document.getElementById("status-card");
         };
 
         function appDisplayName(app) {
-            return app.full_name || app.tg_name || (app.username ? `@${app.username}` : `#${app.user_id}`);
+            return app.full_name || app.tg_name || (app.username ? `@${privateText(app.username)}` : `#${app.user_id}`);
         }
 
         function appMeta(app) {
-            return [app.username ? `@${app.username}` : "без username", `TG ${app.telegram_id || "—"}`].join(" · ");
+            return [app.username ? `@${privateText(app.username)}` : "без username", `TG ${privateText(app.telegram_id) || "—"}`].join(" · ");
         }
 
         function updateApplicationsHub() {
@@ -3957,8 +3990,8 @@ const statusCard = document.getElementById("status-card");
                     workUserExistingSelectEl.appendChild(option);
                 }
                 option.textContent = appDisplayName(fresh);
-                option.dataset.metaTop = fresh.username ? `@${fresh.username}` : "без username";
-                option.dataset.metaBottom = `ID ${fresh.telegram_id || "—"}`;
+                option.dataset.metaTop = fresh.username ? `@${privateText(fresh.username)}` : "без username";
+                option.dataset.metaBottom = `ID ${privateText(fresh.telegram_id) || "—"}`;
                 workUserExistingSelectEl.value = String(fresh.user_id);
                 workUserExistingSelectEl.dispatchEvent(new Event("change", { bubbles: true }));
             }
@@ -4225,7 +4258,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         function recipientLabel(user) {
-            return user?.name || (user?.username ? `@${user.username}` : `Клиент #${user?.id}`);
+            return user?.name || (user?.username ? `@${privateText(user.username)}` : `Клиент #${user?.id}`);
         }
 
         function recipientCanReceive(user) {
@@ -4278,7 +4311,7 @@ const statusCard = document.getElementById("status-card");
                 row.classList.toggle("selected", broadcastState.selected.has(user.id));
                 row.classList.toggle("disabled", !canReceive);
                 const username = String(user.username || "").replace(/^@/, "");
-                const sub = !canReceive ? "нет Telegram ID" : (username ? `@${username}` : "");
+                const sub = !canReceive ? "нет Telegram ID" : (username ? `@${privateText(username)}` : "");
                 row.innerHTML = `
                     <span class="work-recipient-check" aria-hidden="true">✓</span>
                     <span class="work-recipient-avatar" aria-hidden="true">👤</span>
@@ -4403,7 +4436,7 @@ const statusCard = document.getElementById("status-card");
                     row.className = "work-link-item";
                     const title = document.createElement("div");
                     title.className = "work-link-item-title";
-                    title.textContent = item.name || (item.username ? `@${item.username}` : `#${item.user_id}`);
+                    title.textContent = item.name || (item.username ? `@${privateText(item.username)}` : `#${item.user_id}`);
                     const sub = document.createElement("div");
                     sub.className = "work-link-item-sub";
                     sub.textContent = item.reason || "—";
@@ -4743,10 +4776,10 @@ const statusCard = document.getElementById("status-card");
                 const username = String(user?.username || "").replace(/^@/, "");
                 const option = document.createElement("option");
                 option.value = String(user.id);
-                option.textContent = user.name || (username ? `@${username}` : `Пользователь #${user.id}`);
-                option.dataset.metaTop = username ? `@${username}` : "без username";
+                option.textContent = user.name || (username ? `@${privateText(username)}` : `Пользователь #${user.id}`);
+                option.dataset.metaTop = username ? `@${privateText(username)}` : "без username";
                 const sourceLabel = { app: "открыл приложение", bot: "писал боту" }[String(user?.source || "")] || "";
-                option.dataset.metaBottom = [`ID ${user.telegram_id || "—"}`, sourceLabel].filter(Boolean).join(" · ");
+                option.dataset.metaBottom = [`ID ${privateText(user.telegram_id) || "—"}`, sourceLabel].filter(Boolean).join(" · ");
                 select.appendChild(option);
             });
             if (selectedId && Array.from(select.options).some((option) => option.value === selectedId)) {
@@ -5222,7 +5255,7 @@ const statusCard = document.getElementById("status-card");
             const adminUser = adminId ? (workState.users || []).find((u) => String(u.id) === adminId) : null;
             const adminMember = (group?.members || []).find((m) => m?.is_admin);
             const adminName = String(
-                adminNameHint || adminUser?.name || adminUser?.username || adminMember?.name || adminMember?.username || ""
+                personName(adminUser) || personName(adminMember) || adminNameHint || ""
             ).trim();
             return adminName ? `Семья ${adminName}` : (group?.name || `Семья #${group?.id}`);
         }
@@ -6762,7 +6795,7 @@ const statusCard = document.getElementById("status-card");
                 renderWorkClientOverview(null);
                 return;
             }
-            const title = user.name || user.username || `Клиент #${user.id}`;
+            const title = personName(user, `Клиент #${user.id}`);
             workClientPageTitleEl.textContent = title;
             workClientPageTitleEl.title = title;
             if (getActiveWorkPageId() === "work-client-page") {
@@ -6771,8 +6804,8 @@ const statusCard = document.getElementById("status-card");
             workClientNameEl.textContent = title;
             workClientMetaEl.textContent = [
                 user.id,
-                user.username ? `@${user.username}` : "—",
-                user.telegram_id ? `TG ${user.telegram_id}` : "",
+                user.username ? `@${privateText(user.username)}` : "—",
+                user.telegram_id ? `TG ${privateText(user.telegram_id)}` : "",
             ].filter(Boolean).join(" · ");
             if (workClientRoleSelectEl) {
                 workClientRoleSelectEl.value = String(user.role || "user").toLowerCase();
@@ -8272,7 +8305,7 @@ const statusCard = document.getElementById("status-card");
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
             const user = workState.overview?.user || {};
-            const label = user.name || (user.username ? `@${user.username}` : `#${userId}`);
+            const label = user.name || (user.username ? `@${privateText(user.username)}` : `#${userId}`);
             if (!window.confirm(`Удалить клиента «${label}» полностью? Это нельзя отменить.`)) return;
             if (!window.confirm("Точно удалить? Подписки и платежи клиента тоже будут стёрты.")) return;
             // Сразу уходим к списку клиентов, удаление идёт в фоне.
