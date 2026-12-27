@@ -15,7 +15,7 @@ from lumica.domain.models import Panel, PanelSecret, User, UserServerPriority, V
 from lumica.infra.db import Base
 from lumica.services.bulk import SourceSnapshot, build_bulk
 from lumica.services.bulk.service import get_or_create_token, refresh_user_bulk
-from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription
+from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription, supports_flat_vless
 from lumica.services.bulk.xray_outbound import vless_link_to_outbound
 
 U = "11111111-1111-1111-1111-111111111111"
@@ -227,3 +227,20 @@ def test_info_exposes_xray_url(factory):
     token, fetch = _seed(factory)
     info = _client(factory, fetch).get("/api/vpn/bulk").get_json()
     assert info["url"].endswith(f"/BulkSub/{token}") and info["xray_url"].endswith(f"/BulkSub/{token}?format=xray")
+
+
+@pytest.mark.parametrize("agent, flat", [
+    ("Happ/3.7.0/ios/1", True),
+    ("Happ/6.5.0/iOS", True),
+    ("Happ/3.7.0/Android/1", False),
+    ("Happ/3.20.2/Android/1", True),
+    ("Happ/2.9.0/Windows/1", False),
+    ("INCY/4.0.7/android Dalvik/2.1.0", True),
+    ("INCY/3.7.0/android Dalvik/2.1.0", False),
+    ("INCY/3.9.12/windows", False),
+    ("Happ/9.0.0", False),
+    ("v2rayNG/1.0", False),
+    ("", False),
+])
+def test_flat_vless_only_for_known_new_cores(agent, flat):
+    assert supports_flat_vless(agent) is flat

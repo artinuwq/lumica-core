@@ -787,6 +787,7 @@ def register_admin_routes(app, deps):
                     "bindings": [
                         {
                             "id": a.id,
+                            "panel_id": str((a.meta_json or {}).get("panel_id") or ""),
                             "protocol": a.protocol,
                             "panel_inbound_id": (
                                 int(panel_inbounds_by_ref[a.panel_inbound_ref_id].external_inbound_id)

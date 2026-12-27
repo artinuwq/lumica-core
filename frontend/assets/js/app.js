@@ -4971,6 +4971,7 @@ const statusCard = document.getElementById("status-card");
             while (true) {
                 const serverKey = await openUiSheet({
                     title: "Выбери сервер",
+                    fullscreen: true,
                     items: [{ value: "__all__", label: "Искать на всех серверах", meta: ["можно выбрать несколько"] }]
                         .concat(servers.map((item) => ({
                             value: item.id,
@@ -6404,6 +6405,7 @@ const statusCard = document.getElementById("status-card");
         function renderExistingBindings(bindings) {
             if (!workExistingLinksEl) return;
             workExistingLinksEl.innerHTML = "";
+            if (isPriorityEditing()) return renderPriorityCards(bindings || []);
 
             if (!Array.isArray(bindings) || !bindings.length) {
                 const empty = document.createElement("div");
@@ -6505,67 +6507,79 @@ const statusCard = document.getElementById("status-card");
         }
 
         // ---- Порядок серверов клиента: первый - главный, остальные побочные
-        const priorityBoxEl = document.getElementById("work-client-priority");
-        const priorityListEl = document.getElementById("work-client-priority-list");
-        const priorityNoteEl = document.getElementById("work-client-priority-note");
-        const priorityAutoEl = document.getElementById("work-client-priority-auto");
         const priorityEditEl = document.getElementById("work-client-priority-edit");
+        const priorityNoteEl = document.getElementById("work-client-priority-note");
         const priorityActionsEl = document.getElementById("work-client-priority-actions");
         const priorityCancelEl = document.getElementById("work-client-priority-cancel");
         const prioritySaveEl = document.getElementById("work-client-priority-save");
+        const priorityAutoEl = document.getElementById("work-client-priority-auto");
         let prioritySaving = false;
         let priorityEditingUserId = 0; // режим изменения привязан к клиенту, чтобы не «переехать» на другого
 
-        const priorityOrder = () => Array.from(priorityListEl.children, (row) => row.dataset.panelId);
+        const priorityServers = () => workState.overview?.server_priority?.servers || [];
+        const priorityRows = () => Array.from(workExistingLinksEl.querySelectorAll("[data-panel-id]"));
+        const priorityOrder = () => priorityRows().map((row) => row.dataset.panelId);
+
+        function isPriorityEditing() {
+            return priorityServers().length > 1 && priorityEditingUserId === Number(workState.selectedUserId || 0);
+        }
 
         function labelPriorityRows() {
-            Array.from(priorityListEl.children).forEach((row, index) => {
+            priorityRows().forEach((row, index) => {
                 row.querySelector(".server-priority-role").textContent = index ? "Побочный" : "Главный";
             });
         }
 
-        function renderServerPriority() {
-            const data = workState.overview?.server_priority;
-            const servers = data?.servers || [];
-            priorityBoxEl.classList.toggle("hidden", servers.length < 2);
-            const editing = servers.length > 1 && priorityEditingUserId === Number(workState.selectedUserId || 0);
-            priorityBoxEl.classList.toggle("editing", editing);
-            priorityNoteEl.textContent = editing
-                ? "Перетащи за ≡: верхний сервер будет главным."
-                : data?.manual ? "Порядок задан вручную." : "Порядок выбирается автоматически.";
-            priorityEditEl.classList.toggle("hidden", editing);
-            priorityActionsEl.classList.toggle("hidden", !editing);
-            priorityAutoEl.classList.toggle("hidden", !editing || !data?.manual);
-            priorityListEl.replaceChildren(...servers.map((server) => {
-                const row = document.createElement("li");
-                row.className = "server-priority-item";
+        /** Те же карточки связей, но вместо статуса и «Удалить» - ползунок и роль сервера. */
+        function renderPriorityCards(bindings) {
+            priorityServers().forEach((server) => {
+                const names = bindings
+                    .filter((binding) => binding.panel_id === server.panel_id)
+                    .map((binding) => String(binding.label || binding.identifier || "").trim())
+                    .filter(Boolean);
+                const row = document.createElement("div");
+                row.className = "work-link-item server-priority-item";
                 row.dataset.panelId = server.panel_id;
+                const text = document.createElement("div");
+                text.className = "server-priority-text";
+                const title = document.createElement("div");
+                title.className = "work-link-item-title";
+                title.textContent = server.name;
+                const sub = document.createElement("div");
+                sub.className = "work-link-client-name";
+                sub.textContent = Array.from(new Set(names)).join(", ");
+                text.append(title, sub);
                 const handle = document.createElement("button");
                 handle.type = "button";
                 handle.className = "server-priority-handle";
                 handle.textContent = "≡";
                 handle.setAttribute("aria-label", `Переместить «${server.name}» (стрелки вверх и вниз)`);
-                const name = document.createElement("span");
-                name.className = "server-priority-name";
-                name.textContent = server.name;
                 const role = document.createElement("span");
                 role.className = "server-priority-role";
-                row.append(handle, name, role);
+                row.append(text, handle, role);
                 handle.addEventListener("pointerdown", (event) => startPriorityDrag(event, row, handle));
                 handle.addEventListener("keydown", (event) => {
                     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
                     if (!step) return;
                     event.preventDefault();
-                    const rows = Array.from(priorityListEl.children);
+                    const rows = priorityRows();
                     const target = rows[rows.indexOf(row) + step];
                     if (!target || prioritySaving) return;
-                    priorityListEl.insertBefore(row, step < 0 ? target : target.nextSibling);
+                    workExistingLinksEl.insertBefore(row, step < 0 ? target : target.nextSibling);
                     labelPriorityRows();
                     handle.focus();
                 });
-                return row;
-            }));
+                workExistingLinksEl.appendChild(row);
+            });
             labelPriorityRows();
+        }
+
+        function renderServerPriority() {
+            const editing = isPriorityEditing();
+            priorityEditEl.classList.toggle("hidden", editing || priorityServers().length < 2);
+            priorityNoteEl.classList.toggle("hidden", !editing);
+            priorityActionsEl.classList.toggle("hidden", !editing);
+            priorityAutoEl.classList.toggle("hidden", !workState.overview?.server_priority?.manual);
         }
 
         function startPriorityDrag(event, row, handle) {
@@ -6577,13 +6591,13 @@ const statusCard = document.getElementById("status-card");
             // Слушаем window: строка переезжает в DOM, и захват указателя на ручке бы потерялся.
             const move = (e) => {
                 if (e.pointerId !== event.pointerId) return;
-                const others = Array.from(priorityListEl.children).filter((item) => item !== row);
+                const others = priorityRows().filter((item) => item !== row);
                 const next = others.find((item) => {
                     const box = item.getBoundingClientRect();
                     return e.clientY < box.top + box.height / 2;
-                }) || null;
-                if (row.nextElementSibling !== next) {
-                    priorityListEl.insertBefore(row, next);
+                }) || (others.length ? others[others.length - 1].nextSibling : null);
+                if (row.nextSibling !== next) {
+                    workExistingLinksEl.insertBefore(row, next);
                     labelPriorityRows();
                 }
             };
@@ -6594,7 +6608,7 @@ const statusCard = document.getElementById("status-card");
                 window.removeEventListener("pointercancel", end);
                 telegram?.enableVerticalSwipes?.();
                 row.classList.remove("dragging");
-                if (e.type === "pointercancel") renderServerPriority();
+                if (e.type === "pointercancel") renderExistingBindings(workState.bindings);
             };
             window.addEventListener("pointermove", move);
             window.addEventListener("pointerup", end);
@@ -6610,7 +6624,10 @@ const statusCard = document.getElementById("status-card");
                 const result = await withToast("Сохраняем порядок серверов…", "Порядок сохранён",
                     () => patchJson(adminClientUrl(userId), { server_order: order }));
                 priorityEditingUserId = 0;
-                if (Number(workState.selectedUserId) === userId) renderWorkClientOverview(result?.overview || null);
+                if (Number(workState.selectedUserId) === userId) {
+                    renderWorkClientOverview(result?.overview || null);
+                    renderExistingBindings(workState.bindings);
+                }
             } catch (err) {
                 console.error("save server order error:", err);
                 // остаёмся в режиме изменения: порядок на экране не теряется, можно повторить
@@ -6623,6 +6640,7 @@ const statusCard = document.getElementById("status-card");
         function setPriorityEditing(on) {
             priorityEditingUserId = on ? Number(workState.selectedUserId || 0) : 0;
             renderServerPriority();
+            renderExistingBindings(workState.bindings);
         }
 
         priorityEditEl?.addEventListener("click", () => setPriorityEditing(true));

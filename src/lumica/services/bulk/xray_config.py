@@ -13,6 +13,7 @@ Hysteria2 есть только в ручном выборе: в «Auto» пок
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Iterable, Sequence
 
@@ -20,6 +21,37 @@ from lumica.services.bulk.builder import BulkEntry
 from lumica.services.bulk.xray_outbound import hysteria2_link_to_outbound, vless_link_to_outbound
 
 MAX_COST_RANK = 4  # штраф = 10**(4*rank), потолок 10**16
+
+# Формат настроек VLESS. Старый (vnext) не принимает Xray 26.12.22, новый (плоский) не понимают
+# ядра старше 25.9.11. Новый отдаём только сборкам, про которые известно, что ядро не старше:
+# минимальная версия приложения по (приложение, платформа). Всё незнакомое получает старый формат.
+FLAT_VLESS_MIN_VERSIONS = {
+    ("happ", "ios"): (3, 7, 0),       # ядро 25.12.8 (история версий в App Store)
+    ("happ", "macos"): (3, 7, 0),
+    ("happ", "android"): (3, 20, 2),  # ядро 26.3.27
+    ("happ", "windows"): (2, 10, 0),  # ядро 26.3.27
+    ("happ", "linux"): (2, 10, 0),
+    ("incy", "android"): (3, 8, 1),   # ядро 26.x (проверено по APK)
+}
+_APP_AGENT = re.compile(r"^(happ|incy)/(\d+(?:\.\d+){0,2})/([a-z]+)", re.IGNORECASE)
+
+
+def supports_flat_vless(user_agent: str) -> bool:
+    match = _APP_AGENT.match((user_agent or "").strip())
+    if not match:
+        return False
+    app, version, platform = match.groups()
+    minimum = FLAT_VLESS_MIN_VERSIONS.get((app.lower(), platform.lower()))
+    numbers = [int(part) for part in version.split(".")]
+    return minimum is not None and tuple(numbers + [0] * (3 - len(numbers))) >= minimum
+
+
+def _flatten_vless(outbound: dict) -> None:
+    """vnext[0].users[0] -> address, port, id... прямо в settings."""
+    vnext = outbound.get("settings", {}).get("vnext")
+    if outbound.get("protocol") == "vless" and vnext:
+        server = vnext[0]
+        outbound["settings"] = {"address": server["address"], "port": server["port"], **server["users"][0]}
 
 
 @dataclass(frozen=True)
@@ -32,6 +64,7 @@ class XraySettings:
     auto_name: str = "🌐 Lumica Auto"
     socks_port: int = 10808
     http_port: int = 10809
+    flat_vless: bool = False
 
     @classmethod
     def from_env(cls) -> "XraySettings":
@@ -170,4 +203,8 @@ def build_xray_subscription(
             "rules": [{"type": "field", "inboundTag": ["socks-in", "http-in"], "outboundTag": "proxy"}],
         }
         result.configs.append(_base(name, describe_outbound(outbound), [outbound], routing, s))
+    if s.flat_vless:
+        for config in result.configs:
+            for outbound in config["outbounds"]:
+                _flatten_vless(outbound)
     return result

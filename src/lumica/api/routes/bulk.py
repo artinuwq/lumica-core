@@ -27,7 +27,9 @@ from lumica.services.bulk.service import (
     refresh_user_bulk,
     rotate_token,
 )
-from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription
+from dataclasses import replace
+
+from lumica.services.bulk.xray_config import XraySettings, build_xray_subscription, supports_flat_vless
 from lumica.services.distribution.service import annotate_connections, priority_plan
 from lumica.services.panel_sub import (
     refresh_panel_sub_settings,
@@ -134,7 +136,9 @@ def register_bulk_routes(app, deps):
         as_xray = _wants_xray() if force_xray is None else force_xray
         response = None
         if as_xray:
-            build = build_xray_subscription(entries, plan.order, XraySettings.from_env())
+            settings = replace(XraySettings.from_env(),
+                               flat_vless=supports_flat_vless(request.headers.get("User-Agent", "")))
+            build = build_xray_subscription(entries, plan.order, settings)
             if build.configs:
                 response = Response(json.dumps(build.configs, ensure_ascii=False), mimetype="application/json")
             # ни один сервер не конвертируется в конфиг Xray - отдаём обычный список, а не пустоту
