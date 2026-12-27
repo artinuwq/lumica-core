@@ -4378,7 +4378,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         // ---------- UI-кит: bottom sheet и красивые селекты ----------
-        const uiSheetState = { resolve: null, items: [], selected: "", emptyText: "", loading: false, searchable: false, seq: 0 };
+        const uiSheetState = { resolve: null, items: [], selected: "", emptyText: "", loading: false, searchable: false, seq: 0, multi: false, picked: new Set() };
 
         function isUiSheetOpen() {
             return Boolean(uiSheetOverlayEl && !uiSheetOverlayEl.classList.contains("hidden"));
@@ -4426,7 +4426,9 @@ const statusCard = document.getElementById("status-card");
                 return;
             }
             rows.forEach((item) => {
-                const selected = String(item.value) === String(uiSheetState.selected);
+                const selected = uiSheetState.multi
+                    ? uiSheetState.picked.has(String(item.value))
+                    : String(item.value) === String(uiSheetState.selected);
                 const btn = document.createElement("button");
                 btn.type = "button";
                 btn.className = "ui-sheet-item";
@@ -4457,9 +4459,42 @@ const statusCard = document.getElementById("status-card");
                     check.textContent = "✓";
                     btn.appendChild(check);
                 }
-                btn.addEventListener("click", () => closeUiSheet(String(item.value)));
+                btn.addEventListener("click", () => {
+                    if (!uiSheetState.multi) return closeUiSheet(String(item.value));
+                    const value = String(item.value);
+                    if (!uiSheetState.picked.delete(value)) uiSheetState.picked.add(value);
+                    const scroll = uiSheetListEl.scrollTop;
+                    renderUiSheetItems();
+                    uiSheetListEl.scrollTop = scroll;
+                });
                 uiSheetListEl.appendChild(btn);
             });
+            if (uiSheetState.multi) appendUiSheetMultiActions(query ? rows : []);
+        }
+
+        /** Кнопки под списком с мультивыбором. */
+        function appendUiSheetMultiActions(found) {
+            const bar = document.createElement("div");
+            bar.className = "ui-sheet-multi-actions";
+            if (found.some((item) => !uiSheetState.picked.has(String(item.value)))) {
+                const all = document.createElement("button");
+                all.type = "button";
+                all.className = "work-btn work-btn-center";
+                all.textContent = `Отметить все найденные (${found.length})`;
+                all.addEventListener("click", () => {
+                    found.forEach((item) => uiSheetState.picked.add(String(item.value)));
+                    renderUiSheetItems();
+                });
+                bar.appendChild(all);
+            }
+            const done = document.createElement("button");
+            done.type = "button";
+            done.className = "work-btn work-btn-center";
+            done.textContent = `Добавить выбранные (${uiSheetState.picked.size})`;
+            done.disabled = !uiSheetState.picked.size;
+            done.addEventListener("click", () => closeUiSheet(Array.from(uiSheetState.picked)));
+            bar.appendChild(done);
+            uiSheetListEl.appendChild(bar);
         }
 
         /** Подставляет пункты в открытую шторку (и убирает экран загрузки). */
@@ -4476,10 +4511,12 @@ const statusCard = document.getElementById("status-card");
 
         /** Открывает шторку выбора (fullscreen - на весь экран, с названием в «острове»).
          * Резолвится значением выбранного пункта или null. */
-        function openUiSheet({ title = "Выбор", items = [], selected = "", searchable = false, emptyText = "", fullscreen = false, loading = false } = {}) {
+        function openUiSheet({ title = "Выбор", items = [], selected = "", searchable = false, emptyText = "", fullscreen = false, loading = false, multi = false } = {}) {
             if (!uiSheetOverlayEl) return Promise.resolve(null);
             if (isUiSheetOpen()) closeUiSheet(null);
             uiSheetState.seq += 1;
+            uiSheetState.multi = multi;
+            uiSheetState.picked = new Set();
             uiSheetState.selected = selected;
             uiSheetState.searchable = searchable;
             uiSheetOverlayEl.classList.toggle("ui-sheet-overlay-full", fullscreen);
@@ -4879,31 +4916,10 @@ const statusCard = document.getElementById("status-card");
             return pickedIdx === null ? null : rows[Number(pickedIdx)] || null;
         }
 
-        /** Шаг 1: выбираем сервер. Шаг 2: выбираем пользователя на этом сервере. */
-        async function pickServerBinding() {
-            const servers = serverGroupsFromInbounds();
-            if (!servers.length) {
-                throw new Error("Серверов с подключениями пока нет. Добавь сервер во вкладке «Сервера».");
-            }
-            // «Назад» с экрана клиентов возвращает к выбору сервера.
-            let server = null;
-            let client = null;
-            while (!client) {
-                const serverKey = await openUiSheet({
-                    title: "Выбери сервер",
-                    items: servers.map((item) => ({
-                        value: item.id,
-                        label: item.name,
-                        meta: [item.region ? item.region.toUpperCase() : "", `подключений: ${item.inbounds.length}`],
-                    })),
-                });
-                if (serverKey === null) return null;
-                server = servers.find((item) => item.id === serverKey);
-                if (!server) return null;
-                client = await pickPanelClient(server);
-            }
+        function toPickedBinding(client, server) {
+            const inbounds = server?.inbounds || [];
             const firstInboundId = (client.inbound_ids || [])[0];
-            const inbound = server.inbounds.find((item) => String(item.panel_inbound_id) === String(firstInboundId)) || server.inbounds[0];
+            const inbound = inbounds.find((item) => String(item.panel_inbound_id) === String(firstInboundId)) || inbounds[0];
             return {
                 panel_id: client.panel_id,
                 email: client.email,
@@ -4911,51 +4927,83 @@ const statusCard = document.getElementById("status-card");
                 protocol: String(inbound?.protocol || "vless").toLowerCase(),
                 label: client.comment || client.email,
                 sub_id: client.sub_id ?? null,
-                server_name: server.name,
+                server_name: server?.name || client.panel_name || "",
                 inbound_name: inbound?.remark || "",
                 inbound_count: Array.isArray(client.inbound_ids) ? client.inbound_ids.length : 0,
             };
         }
 
-        function bindingRequestBody(userId, binding) {
-            return {
-                user_id: Number(userId),
-                panel_inbound_ref_id: binding.panel_inbound_ref_id,
-                client_identifier: binding.client_identifier,
-                protocol: binding.protocol,
-                label: binding.label,
-                secret: binding.secret,
-                sub_id: binding.sub_id,
-                inbound_ids: Array.isArray(binding.inbound_ids) ? binding.inbound_ids : [],
-            };
+        /** Клиенты всех активных серверов с мультивыбором; одинаковые имена стоят рядом. */
+        async function pickClientsEverywhere(servers) {
+            const picked = openUiSheet({ title: "Все серверы", searchable: true, fullscreen: true, loading: true, multi: true });
+            const seq = uiSheetState.seq;
+            const isStale = () => seq !== uiSheetState.seq || !isUiSheetOpen();
+            let rows = [];
+            fetchJson(adminPanelClientsUrl, false).then((resp) => {
+                if (isStale()) return;
+                rows = (Array.isArray(resp?.clients) ? resp.clients.slice() : []).sort((a, b) =>
+                    String(a.email).localeCompare(String(b.email)) || String(a.panel_name).localeCompare(String(b.panel_name)));
+                const failed = (resp?.errors || []).map((item) => item.panel_name).join(", ");
+                if (failed) showToast("Поиск на серверах").error(`Не ответили серверы: ${failed}`);
+                setUiSheetItems(rows.map((item, idx) => ({
+                    value: String(idx),
+                    label: item.email,
+                    meta: [item.panel_name || "", item.bound ? "привязан" : (item.comment || "")],
+                })), failed ? `Не ответили серверы: ${failed}` : "На серверах нет клиентов.");
+            }).catch((err) => {
+                console.error("load all panel clients error:", err);
+                if (isStale()) return;
+                setUiSheetItems([], "Не удалось загрузить клиентов с серверов.");
+            });
+            const values = await picked;
+            if (!values) return null;
+            return values.map((value) => rows[Number(value)]).map((client) => toPickedBinding(
+                client, servers.find((server) => String(server.inbounds[0]?.panel_id) === String(client.panel_id))));
         }
 
-        /** Привязка binding к пользователю: Clients API-путь (/panel-client),
-         * если выбран клиент панели (известен panel_id), иначе — старый
-         * per-inbound путь (/bind-client). */
-        async function postBinding(userId, binding) {
-            if (binding && binding.panel_id) {
-                return postJson(adminUserPanelClientUrl(userId), {
-                    panel_id: binding.panel_id,
-                    email: binding.client_identifier,
-                });
+        /** Выбираем сервер и клиента на нём - или ищем сразу на всех. Возвращает список. */
+        async function pickServerBindings() {
+            const servers = serverGroupsFromInbounds();
+            if (!servers.length) {
+                throw new Error("Серверов с подключениями пока нет. Добавь сервер во вкладке «Сервера».");
             }
-            return postJson(adminBindClientUrl, bindingRequestBody(userId, binding));
+            // «Назад» с экрана клиентов возвращает к выбору сервера.
+            while (true) {
+                const serverKey = await openUiSheet({
+                    title: "Выбери сервер",
+                    items: [{ value: "__all__", label: "Искать на всех серверах", meta: ["можно выбрать несколько"] }]
+                        .concat(servers.map((item) => ({
+                            value: item.id,
+                            label: item.name,
+                            meta: [item.region ? item.region.toUpperCase() : "", `подключений: ${item.inbounds.length}`],
+                        }))),
+                });
+                if (serverKey === null) return null;
+                if (serverKey === "__all__") {
+                    const many = await pickClientsEverywhere(servers);
+                    if (many) return many;
+                    continue;
+                }
+                const server = servers.find((item) => item.id === serverKey);
+                if (!server) return null;
+                const client = await pickPanelClient(server);
+                if (client) return [toPickedBinding(client, server)];
+            }
         }
 
         async function addStagedBinding(bindings, listEl, statusEl) {
             try {
-                const picked = await pickServerBinding();
+                const picked = await pickServerBindings();
                 if (!picked) return;
-                const duplicate = bindings.some((item) =>
-                    item.client_identifier === picked.client_identifier
-                    && String(item.panel_id ?? "") === String(picked.panel_id ?? "")
-                );
-                if (duplicate) {
-                    setFormNote(statusEl, "Эта подписка уже добавлена", "error");
+                const fresh = picked.filter((next) => !bindings.some((item) =>
+                    item.client_identifier === next.client_identifier
+                    && String(item.panel_id ?? "") === String(next.panel_id ?? "")
+                ));
+                if (!fresh.length) {
+                    setFormNote(statusEl, "Эти подписки уже добавлены", "error");
                     return;
                 }
-                bindings.push(picked);
+                bindings.push(...fresh);
                 renderStagedBindings(listEl, bindings);
                 setFormNote(statusEl, "");
             } catch (err) {
@@ -6461,7 +6509,12 @@ const statusCard = document.getElementById("status-card");
         const priorityListEl = document.getElementById("work-client-priority-list");
         const priorityNoteEl = document.getElementById("work-client-priority-note");
         const priorityAutoEl = document.getElementById("work-client-priority-auto");
+        const priorityEditEl = document.getElementById("work-client-priority-edit");
+        const priorityActionsEl = document.getElementById("work-client-priority-actions");
+        const priorityCancelEl = document.getElementById("work-client-priority-cancel");
+        const prioritySaveEl = document.getElementById("work-client-priority-save");
         let prioritySaving = false;
+        let priorityEditingUserId = 0; // режим изменения привязан к клиенту, чтобы не «переехать» на другого
 
         const priorityOrder = () => Array.from(priorityListEl.children, (row) => row.dataset.panelId);
 
@@ -6475,10 +6528,14 @@ const statusCard = document.getElementById("status-card");
             const data = workState.overview?.server_priority;
             const servers = data?.servers || [];
             priorityBoxEl.classList.toggle("hidden", servers.length < 2);
-            priorityNoteEl.textContent = data?.manual
-                ? "Порядок задан вручную. Тяни за ≡, чтобы изменить."
-                : "Порядок выбирается автоматически. Перетащи за ≡, чтобы задать свой.";
-            priorityAutoEl.classList.toggle("hidden", !data?.manual);
+            const editing = servers.length > 1 && priorityEditingUserId === Number(workState.selectedUserId || 0);
+            priorityBoxEl.classList.toggle("editing", editing);
+            priorityNoteEl.textContent = editing
+                ? "Перетащи за ≡: верхний сервер будет главным."
+                : data?.manual ? "Порядок задан вручную." : "Порядок выбирается автоматически.";
+            priorityEditEl.classList.toggle("hidden", editing);
+            priorityActionsEl.classList.toggle("hidden", !editing);
+            priorityAutoEl.classList.toggle("hidden", !editing || !data?.manual);
             priorityListEl.replaceChildren(...servers.map((server) => {
                 const row = document.createElement("li");
                 row.className = "server-priority-item";
@@ -6495,7 +6552,7 @@ const statusCard = document.getElementById("status-card");
                 role.className = "server-priority-role";
                 row.append(handle, name, role);
                 handle.addEventListener("pointerdown", (event) => startPriorityDrag(event, row, handle));
-                handle.addEventListener("keydown", async (event) => {
+                handle.addEventListener("keydown", (event) => {
                     const step = { ArrowUp: -1, ArrowDown: 1 }[event.key];
                     if (!step) return;
                     event.preventDefault();
@@ -6504,8 +6561,7 @@ const statusCard = document.getElementById("status-card");
                     if (!target || prioritySaving) return;
                     priorityListEl.insertBefore(row, step < 0 ? target : target.nextSibling);
                     labelPriorityRows();
-                    await savePriority(priorityOrder());
-                    priorityListEl.querySelector(`[data-panel-id="${server.panel_id}"] button`)?.focus();
+                    handle.focus();
                 });
                 return row;
             }));
@@ -6515,7 +6571,6 @@ const statusCard = document.getElementById("status-card");
         function startPriorityDrag(event, row, handle) {
             if (prioritySaving || event.button > 0) return;
             event.preventDefault();
-            const before = priorityOrder().join();
             const telegram = window.Telegram?.WebApp;
             telegram?.disableVerticalSwipes?.(); // иначе свайп вниз сворачивает мини-приложение
             row.classList.add("dragging");
@@ -6540,7 +6595,6 @@ const statusCard = document.getElementById("status-card");
                 telegram?.enableVerticalSwipes?.();
                 row.classList.remove("dragging");
                 if (e.type === "pointercancel") renderServerPriority();
-                else if (priorityOrder().join() !== before) savePriority(priorityOrder());
             };
             window.addEventListener("pointermove", move);
             window.addEventListener("pointerup", end);
@@ -6551,18 +6605,29 @@ const statusCard = document.getElementById("status-card");
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
             prioritySaving = true;
+            prioritySaveEl.disabled = true;
             try {
                 const result = await withToast("Сохраняем порядок серверов…", "Порядок сохранён",
                     () => patchJson(adminClientUrl(userId), { server_order: order }));
+                priorityEditingUserId = 0;
                 if (Number(workState.selectedUserId) === userId) renderWorkClientOverview(result?.overview || null);
             } catch (err) {
                 console.error("save server order error:", err);
-                renderServerPriority(); // возвращаем то, что сохранено на сервере
+                // остаёмся в режиме изменения: порядок на экране не теряется, можно повторить
             } finally {
                 prioritySaving = false;
+                prioritySaveEl.disabled = false;
             }
         }
 
+        function setPriorityEditing(on) {
+            priorityEditingUserId = on ? Number(workState.selectedUserId || 0) : 0;
+            renderServerPriority();
+        }
+
+        priorityEditEl?.addEventListener("click", () => setPriorityEditing(true));
+        priorityCancelEl?.addEventListener("click", () => setPriorityEditing(false));
+        prioritySaveEl?.addEventListener("click", () => savePriority(priorityOrder()));
         priorityAutoEl?.addEventListener("click", () => savePriority(null));
 
         function renderWorkClientOverview(overview) {
@@ -6773,6 +6838,7 @@ const statusCard = document.getElementById("status-card");
         async function switchWorkPage(target) {
             closeWorkSheets();
             let next = target || "work-menu-page";
+            if (priorityEditingUserId && next !== "work-client-connections-page") setPriorityEditing(false);
             if (adminOnlyMode && next === "work-menu-page") {
                 next = "work-clients-page";
             }
@@ -7852,13 +7918,15 @@ const statusCard = document.getElementById("status-card");
             }
             setFormNote(workBindStatusEl, "");
             try {
-                const picked = await pickServerBinding();
+                const picked = await pickServerBindings();
                 if (!picked) return;
-                await withToast("Привязываем подключение…", "Подключение привязано", async () => {
-                    await postBinding(userId, picked);
-                    await loadSelectedUserBindings();
-                    await loadSelectedUserOverview();
-                });
+                const result = await withToast("Привязываем подключения…", "Готово",
+                    () => patchJson(adminClientUrl(userId), { bindings: picked }));
+                await loadSelectedUserBindings();
+                await loadSelectedUserOverview();
+                const failed = result.failures?.length || 0;
+                const notes = [failed ? `Не привязано: ${failuresText(result)}` : "", ...(result.warnings || [])].filter(Boolean);
+                setFormNote(workBindStatusEl, notes.join(". "), failed ? "error" : "");
             } catch (err) {
                 setFormNote(workBindStatusEl, err?.message || "Не удалось привязать подключение", "error");
             }

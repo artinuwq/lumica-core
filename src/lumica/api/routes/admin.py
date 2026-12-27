@@ -1379,12 +1379,10 @@ def register_admin_routes(app, deps):
             if not panels:
                 return jsonify({"ok": True, "clients": [], "errors": []})
 
-            bound_identifiers: set[str] = {
-                str(row.identifier).strip().lower()
-                for row in db.query(VpnAccount.identifier).distinct()
-                if row.identifier
+            bound: set[tuple[str, str]] = {
+                (str((row.meta_json or {}).get("panel_id") or ""), str(row.identifier).strip().lower())
+                for row in db.query(VpnAccount).filter(VpnAccount.identifier.isnot(None))
             }
-
             clients: list[dict] = []
             errors: list[dict] = []
             for panel in panels:
@@ -1405,7 +1403,7 @@ def register_admin_routes(app, deps):
                             "panel_id": panel.id,
                             "panel_name": panel.name,
                             "region": panel.region,
-                            "bound": email.lower() in bound_identifiers,
+                            "bound": bool({(panel.id, email.lower()), ("", email.lower())} & bound),
                         }
                     )
             return jsonify({"ok": True, "clients": clients, "errors": errors})

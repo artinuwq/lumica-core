@@ -3027,12 +3027,12 @@
         }
 
 
-/* Порядок серверов клиента: первый - главный, перетаскивание за ручку. */
+/* Порядок серверов клиента: первый - главный, в режиме изменения - перетаскивание за ручку. */
 .server-priority { display: grid; gap: 0.5rem; }
 .server-priority.hidden { display: none; }
 .server-priority-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.4rem; }
 .server-priority-item {
-    display: flex; align-items: center; gap: 0.6rem; padding: 0.35rem 0.8rem 0.35rem 0.25rem;
+    display: flex; align-items: center; gap: 0.6rem; min-height: 52px; padding: 0.35rem 0.8rem;
     border: 1px solid rgba(120, 171, 255, 0.2); border-radius: 12px; background: #0d1730;
 }
 .server-priority-item:first-child { border-color: #84e3ff; background: #142b52; }
@@ -3044,3 +3044,9 @@
 .server-priority-name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
 .server-priority-role { font-size: 0.8rem; color: rgba(221, 235, 255, 0.72); }
 .server-priority-item:first-child .server-priority-role { color: #84e3ff; font-weight: 700; }
+.server-priority:not(.editing) .server-priority-handle { display: none; }
+.server-priority.editing .server-priority-item { padding-left: 0.25rem; }
+.server-priority-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 0.5rem; }
+.server-priority-actions.hidden { display: none; }
+.ui-sheet-multi-actions { position: sticky; bottom: 0; display: grid; gap: 0.5rem; padding: 0.5rem 0; background: #0b1226; }
+.ui-sheet-multi-actions button:disabled { opacity: 0.5; cursor: default; }

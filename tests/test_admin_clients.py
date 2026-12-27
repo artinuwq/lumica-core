@@ -68,6 +68,22 @@ SCRIPT = textwrap.dedent(
     out["order"] = [r.status_code, view["manual"], [s["panel_id"] for s in view2["servers"]]]
     out["order_bad"] = c.patch(url, json={"server_order": ["a"]}).status_code
     out["order_auto"] = c.patch(url, json={"server_order": None}).get_json()["overview"]["server_priority"]["manual"]
+    from lumica.services.panels.registry import PanelRegistry
+    class FakePanel:
+        def get_panel_client(self, panel, auth, email):
+            return {"email": email, "inbound_ids": [1], "raw": {}}
+        def update_panel_client(self, *args):
+            pass
+        def list_panel_clients(self, panel, auth):
+            return [{"email": "same"}]
+    PanelRegistry.get_provider = lambda self, name: FakePanel()
+    PanelRegistry.get_auth_payload = lambda self, db, panel: {}
+    r = c.patch(url, json={"bindings": [{"panel_id": p, "email": "same"} for p in ("a", "b")]})
+    with SessionLocal() as db:
+        rows = db.query(VpnAccount).filter(VpnAccount.identifier == "same").all()
+        out["same_name"] = [r.get_json()["failures"], sorted(x.meta_json["panel_id"] for x in rows)]
+    found = c.get("/api/admin/panel-clients").get_json()["clients"]
+    out["bound"] = sorted([x["panel_id"], x["bound"]] for x in found)
     print("RESULT" + json.dumps(out))
     """
 )
@@ -89,4 +105,6 @@ def test_client_is_created_and_updated_with_one_request():
         "order": [200, True, ["a", "c", "b"]],
         "order_bad": 409,
         "order_auto": False,
+        "same_name": [[], ["a", "b"]],
+        "bound": [["a", True], ["b", True], ["c", False]],
     }

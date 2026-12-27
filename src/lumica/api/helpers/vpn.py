@@ -382,7 +382,8 @@ def build_vpn_helpers(deps):
         protocol = _normalize_account_protocol(_protocol_for_inbound_ids(db, panel, inbound_ids))
         anchor_ref = _representative_inbound_ref(db, panel, inbound_ids)
 
-        account = (
+        # Одно имя может быть на разных серверах, поэтому учитываем и panel_id.
+        same_name = (
             db.query(VpnAccount)
             .filter(
                 VpnAccount.user_id == int(user_id),
@@ -390,8 +391,18 @@ def build_vpn_helpers(deps):
                 VpnAccount.identifier == email,
             )
             .order_by(VpnAccount.id.desc())
-            .first()
+            .all()
         )
+        account = next((a for a in same_name if (a.meta_json or {}).get("panel_id") == panel.id), None)
+        if account is None:
+            # старая запись без panel_id: берём, только если она не с другого сервера
+            for row in same_name:
+                if (row.meta_json or {}).get("panel_id"):
+                    continue
+                anchor = db.get(PanelInbound, row.panel_inbound_ref_id) if row.panel_inbound_ref_id else None
+                if anchor is None or anchor.panel_id == panel.id:
+                    account = row
+                    break
         if not account:
             account = VpnAccount(user_id=int(user_id), protocol=protocol)
             db.add(account)

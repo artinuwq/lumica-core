@@ -147,6 +147,8 @@ def register_admin_client_routes(app, *, deps, apply_identity, bind_client, bind
 
         for binding in body.get("bindings", []):
             label = binding.get("label") or binding.get("email") or binding.get("client_identifier") or "подписка"
+            if binding.get("server_name"):
+                label = f'{label} ({binding["server_name"]})'
             if binding.get("panel_id"):
                 data = {**binding, "email": binding.get("email") or binding.get("client_identifier")}
                 _call(failures, warnings, label, lambda d=data: bind_panel_client(auth, user_id, d))
