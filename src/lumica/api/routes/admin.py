@@ -14,6 +14,7 @@ from lumica.services.panel_labels import server_code
 from lumica.services.notification_settings import is_silent
 from lumica.services.notifications import send_raw
 from lumica.services.user_audit import record_user_event
+from lumica.api.routes.admin_clients import register_admin_client_routes
 
 
 def register_admin_routes(app, deps):
@@ -1085,13 +1086,7 @@ def register_admin_routes(app, deps):
                 }
             )
 
-    @app.post("/api/admin/bind-client")
-    def admin_bind_client():
-        auth, err = _auth_context(require_role="admin")
-        if err:
-            return err
-
-        body = request.get_json(silent=True) or {}
+    def _bind_client(auth, body):
         user_id = body.get("user_id")
         panel_inbound_ref_id_raw = body.get("panel_inbound_ref_id")
         identifier = (body.get("client_identifier") or "").strip()
@@ -1190,6 +1185,14 @@ def register_admin_routes(app, deps):
                     },
                 }
             )
+
+    @app.post("/api/admin/bind-client")
+    def admin_bind_client():
+        auth, err = _auth_context(require_role="admin")
+        if err:
+            return err
+
+        return _bind_client(auth, request.get_json(silent=True) or {})
 
     @app.get("/api/admin/pending-bindings")
     def admin_pending_bindings():
@@ -1318,13 +1321,7 @@ def register_admin_routes(app, deps):
             db.commit()
             return jsonify({"ok": True, "pending_binding": _serialize_pending_binding(db, row)})
 
-    @app.post("/api/admin/unbind-client")
-    def admin_unbind_client():
-        _, err = _auth_context(require_role="admin")
-        if err:
-            return err
-
-        body = request.get_json(silent=True) or {}
+    def _unbind_client(body):
         binding_id = body.get("binding_id")
         if not binding_id:
             return jsonify({"ok": False, "error": "binding_id is required"}), 400
@@ -1355,6 +1352,14 @@ def register_admin_routes(app, deps):
             db.commit()
 
             return jsonify({"ok": True, "deleted": deleted})
+
+    @app.post("/api/admin/unbind-client")
+    def admin_unbind_client():
+        _, err = _auth_context(require_role="admin")
+        if err:
+            return err
+
+        return _unbind_client(request.get_json(silent=True) or {})
 
     @app.get("/api/admin/panel-clients")
     def admin_panel_clients_list():
@@ -1405,16 +1410,7 @@ def register_admin_routes(app, deps):
                     )
             return jsonify({"ok": True, "clients": clients, "errors": errors})
 
-    @app.post("/api/admin/users/<int:user_id>/panel-client")
-    def admin_user_bind_panel_client(user_id: int):
-        """Привязывает уже созданного клиента панели (Clients API) к
-        пользователю бота. Тело: {panel_id, email}. Делает get_client(email),
-        создаёт VpnAccount (identifier = email клиента) и записывает в панель
-        tgId пользователя, чтобы связь читалась с обеих сторон."""
-        auth, err = _auth_context(require_role="admin")
-        if err:
-            return err
-        body = request.get_json(silent=True) or {}
+    def _bind_panel_client(auth, user_id, body):
         panel_id = str(body.get("panel_id") or "").strip()
         email = str(body.get("email") or "").strip()
         set_tg_id = bool(body.get("set_tg_id", True))
@@ -1537,6 +1533,17 @@ def register_admin_routes(app, deps):
             if warning:
                 payload["warning"] = warning
             return jsonify(payload)
+
+    @app.post("/api/admin/users/<int:user_id>/panel-client")
+    def admin_user_bind_panel_client(user_id: int):
+        """Привязывает уже созданного клиента панели (Clients API) к
+        пользователю бота. Тело: {panel_id, email}. Делает get_client(email),
+        создаёт VpnAccount (identifier = email клиента) и записывает в панель
+        tgId пользователя, чтобы связь читалась с обеих сторон."""
+        auth, err = _auth_context(require_role="admin")
+        if err:
+            return err
+        return _bind_panel_client(auth, user_id, request.get_json(silent=True) or {})
 
     @app.get("/api/admin/panels")
     def admin_panels_list():
@@ -2320,6 +2327,45 @@ def register_admin_routes(app, deps):
                 }
             )
 
+    def _write_identity(db, auth, user, values):
+        new_telegram_id = values.get("telegram_id")
+        if "telegram_id" in values and new_telegram_id:
+            clash = db.query(User).filter(User.telegram_id == new_telegram_id, User.id != user.id).first()
+            identity_clash = db.query(AuthIdentity).filter(
+                AuthIdentity.provider == "telegram",
+                AuthIdentity.provider_user_id == new_telegram_id,
+                AuthIdentity.user_id != user.id,
+            ).first()
+            if clash or identity_clash:
+                return jsonify({"ok": False, "error": "Этот Telegram ID уже занят другим пользователем"}), 409
+        changes = {
+            key: {"old": getattr(user, key), "new": value}
+            for key, value in values.items()
+            if getattr(user, key) != value
+        }
+        for key, value in values.items():
+            setattr(user, key, value)
+        if "telegram_id" in changes and new_telegram_id:
+            db.query(AuthIdentity).filter(
+                AuthIdentity.user_id == user.id, AuthIdentity.provider == "telegram"
+            ).update({AuthIdentity.provider_user_id: new_telegram_id})
+        if changes:
+            record_user_event(
+                db,
+                actor_user_id=auth["user_id"],
+                subject_user_id=user.id,
+                action="user_identity_changed",
+                changes=changes,
+            )
+        return None
+
+    def _apply_identity(db, auth, user, body):
+        try:
+            values = user_deletion.normalize_identity(body)
+        except user_deletion.IdentityError as exc:
+            return jsonify({"ok": False, "error": str(exc)}), 400
+        return _write_identity(db, auth, user, values)
+
     @app.post("/api/admin/users/<int:user_id>/identity")
     def admin_user_identity(user_id: int):
         """Ручная правка имени, username и Telegram ID клиента."""
@@ -2335,35 +2381,9 @@ def register_admin_routes(app, deps):
             user = db.query(User).filter(User.id == user_id).first()
             if not user:
                 return jsonify({"ok": False, "error": "User not found"}), 404
-            new_telegram_id = values.get("telegram_id")
-            if "telegram_id" in values and new_telegram_id:
-                clash = db.query(User).filter(User.telegram_id == new_telegram_id, User.id != user.id).first()
-                identity_clash = db.query(AuthIdentity).filter(
-                    AuthIdentity.provider == "telegram",
-                    AuthIdentity.provider_user_id == new_telegram_id,
-                    AuthIdentity.user_id != user.id,
-                ).first()
-                if clash or identity_clash:
-                    return jsonify({"ok": False, "error": "Этот Telegram ID уже занят другим пользователем"}), 409
-            changes = {
-                key: {"old": getattr(user, key), "new": value}
-                for key, value in values.items()
-                if getattr(user, key) != value
-            }
-            for key, value in values.items():
-                setattr(user, key, value)
-            if "telegram_id" in changes and new_telegram_id:
-                db.query(AuthIdentity).filter(
-                    AuthIdentity.user_id == user.id, AuthIdentity.provider == "telegram"
-                ).update({AuthIdentity.provider_user_id: new_telegram_id})
-            if changes:
-                record_user_event(
-                    db,
-                    actor_user_id=auth["user_id"],
-                    subject_user_id=user.id,
-                    action="user_identity_changed",
-                    changes=changes,
-                )
+            error = _write_identity(db, auth, user, values)
+            if error:
+                return error
             db.commit()
             db.refresh(user)
             return jsonify({"ok": True, "overview": _serialize_admin_user_overview(db, user)})
@@ -2398,7 +2418,9 @@ def register_admin_routes(app, deps):
         if err:
             return err
         body = request.get_json(silent=True) or {}
-        frozen = bool(body.get("frozen", True))
+        return _set_frozen(auth, user_id, bool(body.get("frozen", True)))
+
+    def _set_frozen(auth, user_id: int, frozen: bool):
         failures = []
         with SessionLocal() as db:
             user = db.query(User).filter(User.id == user_id).first()
@@ -2493,5 +2515,10 @@ def register_admin_routes(app, deps):
                 silent=silent_notice,
             )
         return jsonify({"ok": True, "overview": overview, "notification_sent": notification_sent})
+
+    register_admin_client_routes(
+        app, deps=deps, apply_identity=_apply_identity, bind_client=_bind_client,
+        bind_panel_client=_bind_panel_client, unbind_client=_unbind_client, set_frozen=_set_frozen,
+    )
 
 __all__ = ["register_admin_routes"]

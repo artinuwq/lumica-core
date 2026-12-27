@@ -41,6 +41,8 @@ const statusCard = document.getElementById("status-card");
         const vpnMixedUrl = `${window.location.origin}/api/vpn/mixed`;
         const vpnSelectServerUrl = `${window.location.origin}/api/vpn/select-server`;
         const adminUsersUrl = `${window.location.origin}/api/admin/users`;
+        const adminClientsUrl = `${window.location.origin}/api/admin/clients`;
+        const adminClientUrl = (userId) => `${adminClientsUrl}/${userId}`;
         const adminKnownUsersUrl = `${adminUsersUrl}/known`;
         const adminGroupsUrl = `${window.location.origin}/api/groups`;
         const adminInboundsUrl = `${window.location.origin}/api/admin/inbounds`;
@@ -59,8 +61,6 @@ const statusCard = document.getElementById("status-card");
         const adminUserBulkProbeUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/probe`;
         const adminUserBulkRotateUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/bulk/rotate`;
         const adminUserOverviewUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/overview`;
-        const adminUserRoleUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/role`;
-        const adminUserSubscriptionUrl = (userId) => `${window.location.origin}/api/admin/users/${userId}/subscription`;
         const adminUserOverviewByTelegramUrl = (telegramId) =>
             `${window.location.origin}/api/admin/users/by-telegram/${encodeURIComponent(telegramId)}/overview`;
         const adminUserSubscriptionByTelegramUrl = `${window.location.origin}/api/admin/users/by-telegram/subscription`;
@@ -2378,6 +2378,25 @@ const statusCard = document.getElementById("status-card");
                 credentials: "same-origin",
                 headers: withCsrfHeaders({ "Content-Type": "application/json" }),
                 body: body ? JSON.stringify(body) : null,
+            });
+            let payload = {};
+            try {
+                payload = await response.json();
+            } catch (_e) {
+                payload = {};
+            }
+            if (!response.ok || payload?.ok === false) {
+                throw new Error(payload.error || `Ошибка запроса ${url}`);
+            }
+            return payload;
+        }
+
+        async function patchJson(url, body) {
+            const response = await fetch(url, {
+                method: "PATCH",
+                credentials: "same-origin",
+                headers: withCsrfHeaders({ "Content-Type": "application/json" }),
+                body: JSON.stringify(body),
             });
             let payload = {};
             try {
@@ -5003,28 +5022,34 @@ const statusCard = document.getElementById("status-card");
             }
         }
 
-        async function createGroupMember(member, groupId) {
-            const base = { subscription_type: "family_member", group_id: groupId };
-            // Заметки отправляем только если они есть: иначе у существующего клиента они бы стёрлись.
-            if (member.notes) base.notes = member.notes;
-            let userId;
-            if (member.mode === "existing") {
-                const result = await postJson(adminUserSubscriptionUrl(member.user_id), base);
-                userId = result?.overview?.user?.id || member.user_id;
-            } else {
-                const result = await postJson(adminUsersUrl, {
-                    ...base,
+        /** Поля участника семьи в формате /api/admin/clients. */
+        function memberRequestBody(member) {
+            const body = member.mode === "existing"
+                ? { user_id: member.user_id }
+                : {
                     name: member.name || null,
                     telegram_id: member.telegram_id || null,
                     username: member.username || null,
                     allow_placeholder: member.mode === "placeholder",
-                });
-                userId = result?.user?.id;
-            }
-            for (const binding of member.bindings) {
-                await postBinding(userId, binding);
-            }
-            return userId;
+                };
+            // Заметки отправляем только если они есть: иначе у существующего клиента они бы стёрлись.
+            if (member.notes) body.notes = member.notes;
+            body.bindings = member.bindings;
+            return body;
+        }
+
+        function failuresText(result) {
+            return (result?.failures || []).map((item) => `${item.item}: ${item.error}`).join("; ");
+        }
+
+        async function createGroupMember(member, groupId) {
+            const result = await postJson(adminClientsUrl, {
+                ...memberRequestBody(member),
+                subscription_type: "family_member",
+                group_id: groupId,
+            });
+            if (result.failures?.length) throw new Error(failuresText(result));
+            return result.user.id;
         }
 
         async function submitUserCreate() {
@@ -5045,47 +5070,22 @@ const statusCard = document.getElementById("status-card");
                 };
                 if (date) payload.access_until = `${date}T23:55:00`; // действует весь выбранный день
 
-                let userId;
-                let groupId = null;
+                const body = { ...payload, bindings: createDraft.bindings };
                 if (mode === "existing") {
-                    userId = Number(workUserExistingSelectEl?.value || 0);
-                    if (!userId) throw new Error("Выбери пользователя из списка");
-                    const result = await postJson(adminUserSubscriptionUrl(userId), payload);
-                    groupId = result?.overview?.user?.group_id || null;
+                    body.user_id = Number(workUserExistingSelectEl?.value || 0);
+                    if (!body.user_id) throw new Error("Выбери пользователя из списка");
                 } else {
                     const identity = parseTelegramIdentity(workUserIdentityEl?.value);
                     if (!identity) throw new Error("Укажи числовой Telegram ID или username с @");
-                    const result = await postJson(adminUsersUrl, {
-                        ...payload,
-                        name: String(workUserNameEl?.value || "").trim() || null,
-                        telegram_id: identity.telegram_id,
-                        username: identity.username,
-                    });
-                    userId = result?.user?.id;
-                    groupId = result?.user?.group_id || null;
+                    body.name = String(workUserNameEl?.value || "").trim() || null;
+                    body.telegram_id = identity.telegram_id;
+                    body.username = identity.username;
                 }
+                if (type === "family_admin") body.members = createDraft.members.map(memberRequestBody);
 
-                const failures = [];
-                for (const binding of createDraft.bindings) {
-                    try {
-                        await postBinding(userId, binding);
-                    } catch (err) {
-                        failures.push(`${binding.label || binding.client_identifier}: ${err?.message || "ошибка"}`);
-                    }
-                }
-                if (type === "family_admin") {
-                    for (const member of createDraft.members) {
-                        if (!groupId) {
-                            failures.push("группа семьи не создана, участники не добавлены");
-                            break;
-                        }
-                        try {
-                            await createGroupMember(member, groupId);
-                        } catch (err) {
-                            failures.push(`${member.title}: ${err?.message || "ошибка"}`);
-                        }
-                    }
-                }
+                const result = await postJson(adminClientsUrl, body);
+                const userId = result.user.id;
+                const failures = (result.failures || []).map((item) => `${item.item}: ${item.error}`);
 
                 await loadWorkClientsData();
                 if (applicationMode) {
@@ -7274,7 +7274,7 @@ const statusCard = document.getElementById("status-card");
             if (sub && normalizeSubscriptionStatus(sub.status) === status) return;
             if (!window.confirm(`Сменить статус подписки на «${label}»?`)) return;
             await runWorkClientAction(async (userId) => {
-                const result = await postJson(adminUserSubscriptionUrl(userId), { status });
+                const result = await patchJson(adminClientUrl(userId), { status });
                 renderWorkClientOverview(result?.overview || null);
             }, { pendingText: "Меняем статус подписки…", successText: `Статус подписки: ${label}`, errorText: "Не удалось сменить статус" });
         });
@@ -7283,12 +7283,12 @@ const statusCard = document.getElementById("status-card");
             const frozen = Boolean(workState.overview?.subscription?.is_frozen);
             if (!window.confirm(`Подтвердить: ${frozen ? "разморозить" : "заморозить"} пользователя?`)) return;
             await runWorkClientAction(async (userId) => {
-                const response = await postJson(`${adminUsersUrl}/${userId}/freeze`, { frozen: !frozen });
+                const response = await patchJson(adminClientUrl(userId), { frozen: !frozen });
                 const failures = Array.isArray(response?.failures) ? response.failures : [];
                 await loadSelectedUserOverview();
                 await loadSelectedUserBindings();
                 if (failures.length) {
-                    throw new Error(`Обновлено не всё: ${failures.length} подключений не изменены.`);
+                    throw new Error(`Обновлено не всё: ${failuresText(response)}`);
                 }
             }, {
                 pendingText: "Меняем состояние пользователя…", successText: frozen ? "Пользователь разморожен" : "Подписки пользователя заморожены",
@@ -7793,7 +7793,7 @@ const statusCard = document.getElementById("status-card");
                 return;
             }
             try {
-                const result = await withToast("Сохраняем роль…", "Роль обновлена", () => postJson(adminUserRoleUrl(workState.selectedUserId), { role: nextRole }));
+                const result = await withToast("Сохраняем роль…", "Роль обновлена", () => patchJson(adminClientUrl(workState.selectedUserId), { role: nextRole }));
                 const updatedRole = String(result?.user?.role || nextRole).trim().toLowerCase();
                 workState.users = workState.users.map((user) =>
                     String(user.id) === String(workState.selectedUserId)
@@ -7822,7 +7822,7 @@ const statusCard = document.getElementById("status-card");
             }
             await runWorkClientAction(async (userId) => {
                 // День оплаты здесь не трогаем: он задаётся датой в «Продлить».
-                const result = await postJson(adminUserSubscriptionUrl(userId), {
+                const result = await patchJson(adminClientUrl(userId), {
                     price_amount: workSubPriceInputEl?.value?.trim() || null,
                     billing_details: workSubBillingDetailsEl?.value?.trim() || null,
                 });
@@ -7841,7 +7841,7 @@ const statusCard = document.getElementById("status-card");
                 payload.group_id = groupId;
             }
             await runWorkClientAction(async (userId) => {
-                const result = await postJson(adminUserSubscriptionUrl(userId), payload);
+                const result = await patchJson(adminClientUrl(userId), payload);
                 renderWorkClientOverview(result?.overview || null);
                 await loadWorkClientsData();
             }, { pendingText: "Сохраняем тип подписки…", successText: "Тип подписки сохранён", errorText: "Не удалось сохранить тип подписки" });
@@ -7869,7 +7869,7 @@ const statusCard = document.getElementById("status-card");
             workClientIdentitySaveEl.disabled = true;
             setWorkSheetVisible(workClientIdentityOverlayEl, false);
             try {
-                const result = await withToast("Сохраняем данные клиента…", "Данные сохранены", () => postJson(`${adminUsersUrl}/${userId}/identity`, {
+                const result = await withToast("Сохраняем данные клиента…", "Данные сохранены", () => patchJson(adminClientUrl(userId), {
                     name: workClientIdentityNameEl?.value?.trim() || "",
                     username: workClientIdentityUsernameEl?.value?.trim() || "",
                     telegram_id: workClientIdentityTelegramIdEl?.value?.trim() || "",
@@ -8137,7 +8137,7 @@ const statusCard = document.getElementById("status-card");
             }
             workSubNotesSaveBtnEl.disabled = true;
             try {
-                const result = await withToast("Сохраняем заметку…", "Заметка сохранена", () => postJson(adminUserSubscriptionUrl(userId), {
+                const result = await withToast("Сохраняем заметку…", "Заметка сохранена", () => patchJson(adminClientUrl(userId), {
                     notes: workSubNotesEl?.value?.trim() || null,
                 }));
                 renderWorkClientOverview(result?.overview || null);
@@ -8156,7 +8156,7 @@ const statusCard = document.getElementById("status-card");
                 return;
             }
             await runWorkClientAction(async (userId) => {
-                const result = await postJson(adminUserSubscriptionUrl(userId), { extend_months: months });
+                const result = await patchJson(adminClientUrl(userId), { extend_months: months });
                 renderWorkClientOverview(result?.overview || null);
             }, { pendingText: "Продлеваем подписку…", successText: `Продлено: ${fmtMonthsText(months)}`, errorText: "Не удалось продлить подписку" });
         });
@@ -8176,7 +8176,7 @@ const statusCard = document.getElementById("status-card");
                     const billingDay = Number(String(accessUntil).slice(8, 10));
                     if (billingDay >= 1 && billingDay <= 31) payload.billing_day = billingDay;
                 }
-                const result = await postJson(adminUserSubscriptionUrl(userId), payload);
+                const result = await patchJson(adminClientUrl(userId), payload);
                 renderWorkClientOverview(result?.overview || null);
             }, { pendingText: "Обновляем дату окончания…", successText: "Дата окончания подписки обновлена", errorText: "Не удалось установить дату" });
         });
