@@ -195,6 +195,43 @@ def split(db, device_id: int) -> None:
     db.flush()
 
 
+def remove_records(db, records: list[DeviceRecord], purge) -> list[str]:
+    """Удаляет сырые записи до следующего появления устройства.
+
+    purge(record) убирает устройство из панели. Если он не смог, запись остаётся,
+    а причина возвращается в списке ошибок. Ручные разделения (DeviceSplit) сохраняются."""
+    removable: list[DeviceRecord] = []
+    errors: list[str] = []
+    # сначала все походы в панели, потом запись в БД: не держим её занятой во время сети
+    for row in records:
+        try:
+            if row.source != BULK_SOURCE:
+                purge(row)
+            removable.append(row)
+        except DeviceError as exc:
+            errors.append(str(exc))
+    if removable:
+        user_id = removable[0].user_id
+        for row in removable:
+            db.delete(row)
+        db.flush()
+        _rebuild(db, user_id)
+    return list(dict.fromkeys(errors))
+
+
+def _rebuild(db, user_id: int) -> None:
+    """Убирает опустевшие устройства и заново ищет пары для объединения."""
+    groups = _by_device(db, user_id)
+    for device in db.query(Device).filter(Device.user_id == user_id).all():
+        prints = {r.fingerprint for r in groups.get(device.id, [])}
+        if not prints:
+            db.delete(device)
+        elif len(prints) < 2:
+            device.auto_merged = False
+    db.flush()
+    regroup(db, user_id)
+
+
 def record_bulk_request(db, user_id: int, headers, remote_addr: str | None) -> bool:
     """Запрос мультиподписки. Без X-HWID (браузер, старые приложения) ничего не пишем."""
     hwid_print = fingerprint(headers.get("X-HWID"))

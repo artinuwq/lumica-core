@@ -7001,6 +7001,33 @@ const statusCard = document.getElementById("status-card");
             }
         }
 
+        async function removeDevice(row, raw, button) {
+            const name = row.model || "Неизвестное устройство";
+            if (!window.confirm(raw
+                ? `Удалить запись «${name}» (${row.server})? Она вернётся, когда устройство появится снова.`
+                : `Удалить устройство «${name}»? Оно вернётся, когда появится снова.`)) return;
+            if (!raw && row.record_count > 1
+                && !window.confirm(`Вы хотите удалить все устройства? Будут удалены все связанные записи: ${row.record_count}.`)) return;
+            const userId = workState.selectedUserId;
+            button.disabled = true;
+            devicesStatusEl.textContent = "Удаляем…";
+            let error = "";
+            try {
+                const response = await fetch(`/api/admin/devices/${raw ? "records/" : ""}${Number(row.id)}`, {
+                    method: "DELETE",
+                    credentials: "same-origin",
+                    headers: withCsrfHeaders(),
+                });
+                const payload = await response.json().catch(() => ({}));
+                if (!response.ok || payload.ok === false) error = payload.error || "Не удалось удалить";
+            } catch (err) {
+                error = err?.message || "Не удалось удалить";
+            }
+            if (workState.selectedUserId !== userId) return;
+            await loadDevices();
+            if (error) devicesStatusEl.textContent = error;
+        }
+
         function renderDevices() {
             const { raw, merging, selected } = devicesState;
             devicesRawBtnEl.textContent = raw ? "Объединённые" : "Сырые данные";
@@ -7045,6 +7072,14 @@ const statusCard = document.getElementById("status-card");
                         }
                     });
                     item.appendChild(btn);
+                }
+                if (raw || !merging) {
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.className = "work-btn work-btn-center";
+                    removeBtn.textContent = "Удалить";
+                    removeBtn.addEventListener("click", () => removeDevice(row, raw, removeBtn));
+                    item.appendChild(removeBtn);
                 }
                 devicesListEl.appendChild(item);
             });

@@ -195,6 +195,9 @@ class XuiProvider(PanelProvider):
         rows = self._unwrap_clients_payload(payload)
         return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
+    def delete_client_hwid(self, panel: Panel, auth: dict, email: str, hwid_id: int) -> None:
+        self._client(panel, auth).delete_client_hwid(email, hwid_id)
+
     def get_panel_client(self, panel: Panel, auth: dict, email: str) -> dict | None:
         wanted = str(email or "").strip()
         found: dict | None = None
