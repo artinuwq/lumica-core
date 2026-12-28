@@ -3266,9 +3266,12 @@ const statusCard = document.getElementById("status-card");
                     const sub = document.createElement("div");
                     sub.className = "work-link-item-sub";
                     const statusRaw = normalizeSubscriptionStatus(member?.subscription_status);
+                    const statusLabel = member?.is_frozen ? "Заморожена" : SUBSCRIPTION_STATUS_LABELS[statusRaw];
+                    const connections = Number(member?.connections_count) || 0;
                     sub.textContent = [
                         member?.username ? `@${member.username}` : "",
-                        SUBSCRIPTION_STATUS_LABELS[statusRaw] || "нет подписки",
+                        statusLabel || (connections ? "" : "нет подписки"),
+                        connections ? `подписок: ${connections}` : "",
                     ].filter(Boolean).join(" · ");
                     item.appendChild(title);
                     item.appendChild(sub);

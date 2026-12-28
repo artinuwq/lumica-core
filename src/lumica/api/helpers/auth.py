@@ -116,7 +116,16 @@ def build_auth_helpers(deps):
             for member in db.query(User).filter(User.group_id == admin_group.id).order_by(User.id.asc()).all():
                 if member.id == user.id:
                     continue
-                member_sub = _latest_subscription(db, member.id)
+                own_sub = _latest_subscription(db, member.id)
+                # Без своей записи участник живёт по подписке администратора
+                # (то же правило, что на странице участника).
+                member_sub = own_sub or _latest_subscription(db, user.id)
+                # Привязанные клиенты 3x-ui - в интерфейсе это «Подписки».
+                connections_count = sum(
+                    1
+                    for (status,) in db.query(VpnAccount.status).filter(VpnAccount.user_id == member.id)
+                    if (status or "").lower() == "active"
+                )
                 member_rows.append(
                     {
                         "id": member.id,
@@ -124,6 +133,8 @@ def build_auth_helpers(deps):
                         "username": member.username,
                         "telegram_id": member.telegram_id,
                         "subscription_status": member_sub.status if member_sub else None,
+                        "is_frozen": bool(member_sub.is_frozen) if member_sub else False,
+                        "connections_count": connections_count,
                     }
                 )
             administered_groups.append({"id": admin_group.id, "name": admin_group.name, "members": member_rows})
