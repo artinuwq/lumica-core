@@ -56,7 +56,7 @@ def test_two_apps_merge_split_is_remembered_and_manual_merge_works():
 
 
 def test_no_auto_merge_without_evidence():
-    for second in ({"ip": None}, {"ip": "1.1.1.1"}, {"model": "Other"}, {"at": 10**9}, {"app": "INCY"}):
+    for second in ({"ip": None, "at": 10**9}, {"ip": "1.1.1.1"}, {"model": "Other"}, {"at": 10**9}, {"app": "INCY"}):
         db = _factory()()
         user = _user(db)
         _seen(db, user, "hwid-one", "INCY")
@@ -155,3 +155,15 @@ def test_remove_panel_record_deletes_it_from_panel_or_keeps_it():
         provider.blocked = False
         assert remove() == [] and calls == [("mail", 7)]
         assert db.query(DeviceRecord).count() == 0 and _count(db) == 0
+
+
+def test_doubled_brand_and_panel_records_without_ip_are_merged():
+    db = _factory()()
+    user = _user(db)
+    for hwid, app, model, ip in (("ch6i-happ", "happ", "TECNO CH6i", None),
+                                 ("kj7-incy", "incy", "TECNO TECNO KJ7", IP),
+                                 ("ch6i-incy", "incy", "TECNO TECNO CH6i", IP),
+                                 ("kj7-happ", "happ", "TECNO KJ7", None)):
+        _seen(db, user, hwid, app, model=model, ip=ip)
+    assert _count(db) == 2
+

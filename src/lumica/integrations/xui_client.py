@@ -474,6 +474,11 @@ class XUIClient:
         suffixes = [f"/panel/api/clients/hwids/{tail}", f"/api/clients/hwids/{tail}", f"/clients/hwids/{tail}"]
         return self._clients_request("DELETE", suffixes)
 
+    def clients_last_online(self) -> Any:
+        """{email: время последнего подключения в мс}. Ручка у панели именно POST."""
+        return self._clients_request("POST", [
+            "/panel/api/clients/lastOnline", "/panel/api/inbounds/lastOnline", "/clients/lastOnline"])
+
     def clients_list_paged(self, **params: Any) -> Any:
         clean = {k: v for k, v in params.items() if v not in (None, "")}
         query = urlencode(clean)

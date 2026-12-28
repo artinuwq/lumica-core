@@ -28,6 +28,9 @@ def test_online_on_any_server_and_broken_panel_is_skipped():
                 raise RuntimeError("down")
             return ["u2"] if panel.id == "b" else []
 
+        def last_online(self, panel, auth):
+            return {"u1": 100, "u2": 200} if panel.id == "b" else {"u2": 50}
+
     class Registry:
         def get_active_panels(self, db):
             return db.query(Panel).all()
@@ -38,4 +41,6 @@ def test_online_on_any_server_and_broken_panel_is_skipped():
         def get_auth_payload(self, db, panel):
             return {}
 
-    assert OnlineCache(Registry()).user_ids(factory) == expected
+    user_ids, last_seen = OnlineCache(Registry()).status(factory)
+    assert user_ids == expected
+    assert last_seen == {expected[0]: 200, expected[0] + 1: 50}

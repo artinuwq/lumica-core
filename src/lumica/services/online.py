@@ -1,4 +1,4 @@
-"""Кто из пользователей сейчас в сети: хотя бы на одном сервере."""
+"""Кто из пользователей сейчас в сети (хотя бы на одном сервере) и когда был в сети."""
 
 from __future__ import annotations
 
@@ -22,8 +22,9 @@ class OnlineCache:
         self._lock = threading.Lock()
         self._until = 0.0
         self._online: dict[str, set[str]] = {}
+        self._last: dict[str, dict[str, int]] = {}
 
-    def _fetch(self, db) -> dict[str, set[str]]:
+    def _fetch(self, db) -> tuple[dict[str, set[str]], dict[str, dict[str, int]]]:
         calls = []
         for panel in self.registry.get_active_panels(db):
             try:
@@ -35,36 +36,53 @@ class OnlineCache:
             db.expunge(panel)   # объект уходит в другой поток, без обращений к сессии
             calls.append((panel.id, provider, panel, auth))
         if not calls:
-            return {}
-        pool = ThreadPoolExecutor(max_workers=min(8, len(calls)))
-        futures = {pool.submit(provider.online_clients, panel, auth): panel_id
+            return {}, {}
+        pool = ThreadPoolExecutor(max_workers=min(16, 2 * len(calls)))
+        futures = {pool.submit(provider.online_clients, panel, auth): ("online", panel_id)
                    for panel_id, provider, panel, auth in calls}
+        futures.update({pool.submit(provider.last_online, panel, auth): ("last", panel_id)
+                        for panel_id, provider, panel, auth in calls if hasattr(provider, "last_online")})
         done, _ = wait(futures, timeout=WAIT_SECONDS)
         pool.shutdown(wait=False, cancel_futures=True)
         found: dict[str, set[str]] = {}
+        last: dict[str, dict[str, int]] = {}
         for future in done:
+            kind, panel_id = futures[future]
             try:
-                found[futures[future]] = set(future.result())
+                if kind == "online":
+                    found[panel_id] = set(future.result())
+                else:
+                    last[panel_id] = dict(future.result())
             except Exception as exc:  # noqa: BLE001
-                logger.warning("онлайн: панель %s не ответила: %s", futures[future], type(exc).__name__)
-        return found
+                logger.warning("онлайн: панель %s не ответила (%s): %s", panel_id, kind, type(exc).__name__)
+        return found, last
 
     def user_ids(self, session_factory) -> list[int]:
+        return self.status(session_factory)[0]
+
+    def status(self, session_factory) -> tuple[list[int], dict[int, int]]:
+        """(кто в сети, {пользователь: когда был в сети последний раз, мс})."""
         with self._lock:
             if time.monotonic() >= self._until:
                 with session_factory() as db:
-                    self._online = self._fetch(db)
+                    self._online, self._last = self._fetch(db)
                 self._until = time.monotonic() + CACHE_SECONDS
-            online = self._online
+            online, last = self._online, self._last
         result: set[int] = set()
+        seen: dict[int, int] = {}
         with session_factory() as db:
             for account in db.query(VpnAccount).filter(VpnAccount.status == "active"):
                 meta = account.meta_json if isinstance(account.meta_json, dict) else {}
                 panel_id = str(meta.get("panel_id") or "")
-                names = online.get(panel_id)
-                if not names or account.user_id in result:
+                names = online.get(panel_id) or set()
+                times = last.get(panel_id) or {}
+                if not names and not times:
                     continue
                 emails = client_facts(db, panel_id, account.identifier).emails
-                if names.intersection({str(account.identifier or ""), *emails}):
+                mine = {str(account.identifier or ""), *emails}
+                if names & mine:
                     result.add(account.user_id)
-        return sorted(result)
+                latest = max((times.get(name, 0) for name in mine), default=0)
+                if latest > seen.get(account.user_id, 0):
+                    seen[account.user_id] = latest
+        return sorted(result), seen

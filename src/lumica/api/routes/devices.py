@@ -28,7 +28,7 @@ def register_device_routes(app, deps):
             "user_name": users.get(row.user_id, f"#{row.user_id}"),
             "server": servers.get(row.source, row.source), "fingerprint": row.fingerprint,
             "app": row.app, "user_agent": row.user_agent, "os": row.device_os,
-            "os_version": row.os_version, "model": row.device_model,
+            "os_version": row.os_version, "model": device_service.model_name(row.device_model),
             "first_seen": row.first_seen, "last_seen": row.last_seen,
         }
 
