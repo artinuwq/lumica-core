@@ -186,6 +186,7 @@ const statusCard = document.getElementById("status-card");
         const workClientRemoveMemberBtnEl = document.getElementById("work-client-remove-member-btn");
         const workClientMemberNoteEl = document.getElementById("work-client-member-note");
         const workClientGroupBtnEl = document.getElementById("work-client-group-btn");
+        const workClientDevicesBtnEl = document.getElementById("work-client-devices-btn");
         const workClientGroupListEl = document.getElementById("work-client-group-list");
         const workClientExtendLifetimeNoteEl = document.getElementById("work-client-extend-lifetime-note");
         const workSubDateBtnEl = document.getElementById("work-sub-date-btn");
@@ -220,6 +221,22 @@ const statusCard = document.getElementById("status-card");
             types: new Set(), days: new Set(), payment: new Set(), status: new Set(), servers: new Set(),
             priceMin: "", priceMax: "",
         });
+        // Настройка отображения, не фильтр: сброс фильтров её не трогает, хранится на этом устройстве.
+        const PRIVACY_KEY = "lumica.hideIdentifiers";
+        let privacyMode = false;
+        try { privacyMode = localStorage.getItem(PRIVACY_KEY) === "1"; } catch (_e) { /* хранилище недоступно */ }
+
+        /** Юзернейм или Telegram ID с учётом настройки «глазик». */
+        function privateText(value) {
+            return privacyMode && value ? "••••" : value;
+        }
+
+        function personName(user, fallback = "") {
+            if (user?.name) return user.name;
+            const username = String(user?.username || "").replace(/^@/, "");
+            return username ? privateText(username) : fallback;
+        }
+
         const clientFilters = newClientFilters();
         const recipientFilters = newClientFilters();  // свои фильтры на экране выбора получателей
         // Какие страницы умеют фильтры (долгое нажатие на капсулу) и как перерисовать их список.
@@ -557,6 +574,7 @@ const statusCard = document.getElementById("status-card");
             ["work-client-page", "Клиент"],
             ["work-client-connections-page", "Подписки"],
             ["work-client-group-page", "Группа"],
+            ["work-client-devices-page", "Устройства"],
         ]);
         const menuContextTitleByScreen = new Map([
             ["screen-connections", "Подключения"],
@@ -3165,7 +3183,7 @@ const statusCard = document.getElementById("status-card");
                 workClientMemberNoteEl.classList.toggle("hidden", !memberMode);
                 workClientMemberNoteEl.textContent = memberMode
                     ? (group?.admin_name
-                        ? `Участник группы пользователя «${group.admin_name}»`
+                        ? `Участник группы пользователя «${personName((workState.users || []).find((u) => u.id === group.admin_user_id), group.admin_name)}»`
                         : `Участник группы «${group?.name || group?.id || ""}»`)
                     : "";
             }
@@ -3201,13 +3219,13 @@ const statusCard = document.getElementById("status-card");
             if (!workClientActionsRowEl || !workClientNavRowEl) return;
             if (memberMode) {
                 workClientActionsRowEl.replaceChildren(workClientActionsBtnEl, workClientSubscriptionsBtnEl);
-                workClientNavRowEl.replaceChildren(workClientToAdminBtnEl);
+                workClientNavRowEl.replaceChildren(workClientDevicesBtnEl, workClientToAdminBtnEl);
                 workClientExtendBtnEl?.classList.add("hidden");
                 workClientGroupBtnEl?.classList.add("hidden");
                 workClientToAdminBtnEl?.classList.remove("hidden");
             } else {
                 workClientActionsRowEl.replaceChildren(workClientActionsBtnEl, workClientExtendBtnEl);
-                workClientNavRowEl.replaceChildren(workClientSubscriptionsBtnEl, workClientGroupBtnEl);
+                workClientNavRowEl.replaceChildren(workClientSubscriptionsBtnEl, workClientGroupBtnEl, workClientDevicesBtnEl);
                 workClientExtendBtnEl?.classList.remove("hidden");
                 workClientToAdminBtnEl?.classList.add("hidden");
             }
@@ -3262,14 +3280,14 @@ const statusCard = document.getElementById("status-card");
                     item.className = "work-link-item work-link-item-clickable";
                     const title = document.createElement("div");
                     title.className = "work-link-item-title";
-                    title.textContent = member?.name || member?.username || `Клиент #${member?.id}`;
+                    title.textContent = personName(member, `Клиент #${member?.id}`);
                     const sub = document.createElement("div");
                     sub.className = "work-link-item-sub";
                     const statusRaw = normalizeSubscriptionStatus(member?.subscription_status);
                     const statusLabel = member?.is_frozen ? "Заморожена" : SUBSCRIPTION_STATUS_LABELS[statusRaw];
                     const connections = Number(member?.connections_count) || 0;
                     sub.textContent = [
-                        member?.username ? `@${member.username}` : "",
+                        member?.username ? `@${privateText(member.username)}` : "",
                         statusLabel || (connections ? "" : "нет подписки"),
                         connections ? `подписок: ${connections}` : "",
                     ].filter(Boolean).join(" · ");
@@ -3527,6 +3545,36 @@ const statusCard = document.getElementById("status-card");
             frozen: ["❄️", "Заморожена"],
         };
 
+        let onlineUserIds = new Set();
+        let onlineRequestRunning = false;
+
+        function paintOnlineDot(dot, online) {
+            const label = online ? "В сети" : "Не в сети";
+            dot.classList.toggle("online", online);
+            dot.title = label;
+            dot.setAttribute("aria-label", label);
+        }
+
+        /** Обновляет только точки, чтобы список не перерисовывался и не прыгала прокрутка. */
+        async function refreshOnline() {
+            if (onlineRequestRunning || document.hidden || getActiveWorkPageId() !== "work-clients-page") return;
+            onlineRequestRunning = true;
+            try {
+                const payload = await fetchJson("/api/admin/online", true);
+                if (!payload) return;
+                onlineUserIds = new Set(payload.user_ids || []);
+                workClientCardsEl.querySelectorAll(".work-client-card").forEach((card) => {
+                    const dot = card.querySelector(".work-online-dot");
+                    if (dot) paintOnlineDot(dot, onlineUserIds.has(Number(card.dataset.userId)));
+                });
+            } catch (err) {
+                console.error("load online error:", err);
+            } finally {
+                onlineRequestRunning = false;
+            }
+        }
+        setInterval(refreshOnline, 30000);
+
         function buildClientCard(user, { member = false } = {}) {
             const card = document.createElement("button");
             card.type = "button";
@@ -3538,7 +3586,7 @@ const statusCard = document.getElementById("status-card");
 
             const title = document.createElement("div");
             title.className = "work-client-card-title";
-            title.textContent = user.name || user.username || `Клиент #${user.id}`;
+            title.textContent = personName(user, `Клиент #${user.id}`);
             head.appendChild(title);
 
             // Метки - эмодзи у правого края карточки, того же размера, что и имя.
@@ -3555,12 +3603,17 @@ const statusCard = document.getElementById("status-card");
             };
             addMark(SUBSCRIPTION_TYPE_MARKS[user.subscription_type]);
             addMark(SUBSCRIPTION_STATUS_MARKS[clientStatusKey(user)]);
+            const dot = document.createElement("span");
+            dot.className = "work-online-dot";
+            dot.setAttribute("role", "img");
+            paintOnlineDot(dot, onlineUserIds.has(user.id));
+            marks.appendChild(dot);   // всегда последней - самое правое место
             head.appendChild(marks);
 
             const sub = document.createElement("div");
             sub.className = "work-client-card-sub";
             const username = String(user.username || "").replace(/^@/, "");
-            sub.textContent = `${username ? `@${username}` : "без username"} · ID ${user.telegram_id || "—"}`;
+            sub.textContent = `${username ? `@${privateText(username)}` : "без username"} · ID ${privateText(user.telegram_id) || "—"}`;
 
             card.appendChild(head);
             card.appendChild(sub);
@@ -3591,7 +3644,7 @@ const statusCard = document.getElementById("status-card");
             entries.forEach(({ groupId, items, admin }) => {
                 const header = document.createElement("div");
                 header.className = "work-client-group-header";
-                const adminName = admin?.name || admin?.username || "";
+                const adminName = personName(admin);
                 header.textContent = groupId ? `Семья ${adminName}`.trim() : "Без группы";
                 workClientCardsEl.appendChild(header);
                 const ordered = [
@@ -3781,6 +3834,20 @@ const statusCard = document.getElementById("status-card");
             activeFilters().priceMax = workFilterPriceMaxEl.value.trim();
             onClientFiltersChanged();
         });
+        const workPrivacyToggleEl = document.getElementById("work-privacy-toggle");
+
+        function applyPrivacyMode() {
+            workPrivacyToggleEl?.classList.toggle("active", privacyMode);
+            workPrivacyToggleEl?.setAttribute("aria-pressed", String(privacyMode));
+            document.body.classList.toggle("hide-identifiers", privacyMode);
+        }
+        applyPrivacyMode();
+        workPrivacyToggleEl?.addEventListener("click", () => {
+            privacyMode = !privacyMode;
+            try { localStorage.setItem(PRIVACY_KEY, privacyMode ? "1" : "0"); } catch (_e) { /* только до перезагрузки */ }
+            applyPrivacyMode();
+            filterContexts[activeFilterPage]?.rerender();
+        });
         workFilterResetEl?.addEventListener("click", () => resetClientFilters());
         workClientFilterSummaryResetEl?.addEventListener("click", () => resetClientFilters("work-clients-page"));
         workRecipientFilterSummaryResetEl?.addEventListener("click", () => resetClientFilters("work-broadcast-recipients-page"));
@@ -3794,11 +3861,11 @@ const statusCard = document.getElementById("status-card");
         };
 
         function appDisplayName(app) {
-            return app.full_name || app.tg_name || (app.username ? `@${app.username}` : `#${app.user_id}`);
+            return app.full_name || app.tg_name || (app.username ? `@${privateText(app.username)}` : `#${app.user_id}`);
         }
 
         function appMeta(app) {
-            return [app.username ? `@${app.username}` : "без username", `TG ${app.telegram_id || "—"}`].join(" · ");
+            return [app.username ? `@${privateText(app.username)}` : "без username", `TG ${privateText(app.telegram_id) || "—"}`].join(" · ");
         }
 
         function updateApplicationsHub() {
@@ -3923,8 +3990,8 @@ const statusCard = document.getElementById("status-card");
                     workUserExistingSelectEl.appendChild(option);
                 }
                 option.textContent = appDisplayName(fresh);
-                option.dataset.metaTop = fresh.username ? `@${fresh.username}` : "без username";
-                option.dataset.metaBottom = `ID ${fresh.telegram_id || "—"}`;
+                option.dataset.metaTop = fresh.username ? `@${privateText(fresh.username)}` : "без username";
+                option.dataset.metaBottom = `ID ${privateText(fresh.telegram_id) || "—"}`;
                 workUserExistingSelectEl.value = String(fresh.user_id);
                 workUserExistingSelectEl.dispatchEvent(new Event("change", { bubbles: true }));
             }
@@ -4191,7 +4258,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         function recipientLabel(user) {
-            return user?.name || (user?.username ? `@${user.username}` : `Клиент #${user?.id}`);
+            return user?.name || (user?.username ? `@${privateText(user.username)}` : `Клиент #${user?.id}`);
         }
 
         function recipientCanReceive(user) {
@@ -4244,7 +4311,7 @@ const statusCard = document.getElementById("status-card");
                 row.classList.toggle("selected", broadcastState.selected.has(user.id));
                 row.classList.toggle("disabled", !canReceive);
                 const username = String(user.username || "").replace(/^@/, "");
-                const sub = !canReceive ? "нет Telegram ID" : (username ? `@${username}` : "");
+                const sub = !canReceive ? "нет Telegram ID" : (username ? `@${privateText(username)}` : "");
                 row.innerHTML = `
                     <span class="work-recipient-check" aria-hidden="true">✓</span>
                     <span class="work-recipient-avatar" aria-hidden="true">👤</span>
@@ -4369,7 +4436,7 @@ const statusCard = document.getElementById("status-card");
                     row.className = "work-link-item";
                     const title = document.createElement("div");
                     title.className = "work-link-item-title";
-                    title.textContent = item.name || (item.username ? `@${item.username}` : `#${item.user_id}`);
+                    title.textContent = item.name || (item.username ? `@${privateText(item.username)}` : `#${item.user_id}`);
                     const sub = document.createElement("div");
                     sub.className = "work-link-item-sub";
                     sub.textContent = item.reason || "—";
@@ -4709,10 +4776,10 @@ const statusCard = document.getElementById("status-card");
                 const username = String(user?.username || "").replace(/^@/, "");
                 const option = document.createElement("option");
                 option.value = String(user.id);
-                option.textContent = user.name || (username ? `@${username}` : `Пользователь #${user.id}`);
-                option.dataset.metaTop = username ? `@${username}` : "без username";
+                option.textContent = user.name || (username ? `@${privateText(username)}` : `Пользователь #${user.id}`);
+                option.dataset.metaTop = username ? `@${privateText(username)}` : "без username";
                 const sourceLabel = { app: "открыл приложение", bot: "писал боту" }[String(user?.source || "")] || "";
-                option.dataset.metaBottom = [`ID ${user.telegram_id || "—"}`, sourceLabel].filter(Boolean).join(" · ");
+                option.dataset.metaBottom = [`ID ${privateText(user.telegram_id) || "—"}`, sourceLabel].filter(Boolean).join(" · ");
                 select.appendChild(option);
             });
             if (selectedId && Array.from(select.options).some((option) => option.value === selectedId)) {
@@ -5188,7 +5255,7 @@ const statusCard = document.getElementById("status-card");
             const adminUser = adminId ? (workState.users || []).find((u) => String(u.id) === adminId) : null;
             const adminMember = (group?.members || []).find((m) => m?.is_admin);
             const adminName = String(
-                adminNameHint || adminUser?.name || adminUser?.username || adminMember?.name || adminMember?.username || ""
+                personName(adminUser) || personName(adminMember) || adminNameHint || ""
             ).trim();
             return adminName ? `Семья ${adminName}` : (group?.name || `Семья #${group?.id}`);
         }
@@ -6728,7 +6795,7 @@ const statusCard = document.getElementById("status-card");
                 renderWorkClientOverview(null);
                 return;
             }
-            const title = user.name || user.username || `Клиент #${user.id}`;
+            const title = personName(user, `Клиент #${user.id}`);
             workClientPageTitleEl.textContent = title;
             workClientPageTitleEl.title = title;
             if (getActiveWorkPageId() === "work-client-page") {
@@ -6737,8 +6804,8 @@ const statusCard = document.getElementById("status-card");
             workClientNameEl.textContent = title;
             workClientMetaEl.textContent = [
                 user.id,
-                user.username ? `@${user.username}` : "—",
-                user.telegram_id ? `TG ${user.telegram_id}` : "",
+                user.username ? `@${privateText(user.username)}` : "—",
+                user.telegram_id ? `TG ${privateText(user.telegram_id)}` : "",
             ].filter(Boolean).join(" · ");
             if (workClientRoleSelectEl) {
                 workClientRoleSelectEl.value = String(user.role || "user").toLowerCase();
@@ -6899,6 +6966,108 @@ const statusCard = document.getElementById("status-card");
         }
 
 
+        const devicesState = { devices: [], records: [], raw: false, merging: false, selected: new Set() };
+        const devicesListEl = document.getElementById("work-devices-list");
+        const devicesStatusEl = document.getElementById("work-devices-status");
+        const devicesRawBtnEl = document.getElementById("work-devices-raw-btn");
+        const devicesMergeBtnEl = document.getElementById("work-devices-merge-btn");
+
+        async function loadDevices() {
+            devicesState.merging = false;
+            devicesState.selected.clear();
+            const userId = workState.selectedUserId;
+            devicesState.devices = [];
+            devicesState.records = [];
+            devicesListEl.innerHTML = "";
+            devicesStatusEl.textContent = "Загружаем…";
+            try {
+                const payload = await fetchJson(`/api/admin/devices?user_id=${Number(userId)}`);
+                if (workState.selectedUserId !== userId) return;  // уже открыт другой клиент
+                devicesState.devices = payload.devices || [];
+                devicesState.records = payload.records || [];
+                devicesStatusEl.textContent = "";
+                renderDevices();
+            } catch (err) {
+                devicesStatusEl.textContent = err?.message || "Не удалось загрузить устройства";
+            }
+        }
+
+        async function changeDevices(url, body) {
+            try {
+                await postJson(url, body);
+                await loadDevices();
+            } catch (err) {
+                devicesStatusEl.textContent = err?.message || "Не удалось сохранить";
+            }
+        }
+
+        function renderDevices() {
+            const { raw, merging, selected } = devicesState;
+            devicesRawBtnEl.textContent = raw ? "Объединённые" : "Сырые данные";
+            devicesMergeBtnEl.classList.toggle("hidden", raw);
+            devicesMergeBtnEl.textContent = !merging ? "Объединить"
+                : selected.size > 1 ? `Объединить выбранные: ${selected.size}` : "Отмена";
+            const rows = raw ? devicesState.records : devicesState.devices;
+            devicesListEl.innerHTML = "";
+            const line = (parent, className, text) => {
+                const el = document.createElement("div");
+                el.className = className;
+                el.textContent = text;
+                parent.appendChild(el);
+            };
+            if (!rows.length) line(devicesListEl, "work-empty", "Устройств пока нет.");
+            const date = (ms) => (ms ? new Date(ms).toLocaleString("ru-RU") : "—");
+            rows.forEach((row) => {
+                const item = document.createElement("div");
+                item.className = "work-link-item";
+                const mark = merging && selected.has(row.id) ? "✓ " : "";
+                line(item, "work-link-item-title", `${mark}${row.model || "Неизвестное устройство"}`);
+                line(item, "work-link-item-sub", [row.os, row.os_version].filter(Boolean).join(" "));
+                line(item, "work-link-item-sub", raw
+                    ? `${row.server} · ${row.user_agent || "—"} · HWID ${row.fingerprint}`
+                    : `${row.apps.join(", ") || "—"} · ${row.servers.join(", ")}`);
+                line(item, "work-link-item-sub", `с ${date(row.first_seen)} по ${date(row.last_seen)}`);
+                if (!raw && row.auto_merged) line(item, "work-link-item-sub", "Объединено автоматически");
+                if (!raw && merging) {
+                    item.classList.add("work-link-item-clickable");
+                    item.addEventListener("click", () => {
+                        if (!selected.delete(row.id)) selected.add(row.id);
+                        renderDevices();
+                    });
+                } else if (!raw && row.hwid_count > 1) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "work-btn work-btn-center";
+                    btn.textContent = "Разделить";
+                    btn.addEventListener("click", () => {
+                        if (window.confirm("Разделить на отдельные устройства?")) {
+                            changeDevices(`/api/admin/devices/${row.id}/split`);
+                        }
+                    });
+                    item.appendChild(btn);
+                }
+                devicesListEl.appendChild(item);
+            });
+        }
+
+        devicesRawBtnEl?.addEventListener("click", () => {
+            devicesState.raw = !devicesState.raw;
+            devicesState.merging = false;
+            devicesState.selected.clear();
+            renderDevices();
+        });
+        devicesMergeBtnEl?.addEventListener("click", () => {
+            if (devicesState.merging && devicesState.selected.size > 1) {
+                if (window.confirm("Объединить выбранные устройства?")) {
+                    changeDevices("/api/admin/devices/merge", { device_ids: [...devicesState.selected] });
+                }
+                return;
+            }
+            devicesState.merging = !devicesState.merging;
+            devicesState.selected.clear();
+            renderDevices();
+        });
+
         async function switchWorkPage(target) {
             closeWorkSheets();
             let next = target || "work-menu-page";
@@ -6973,6 +7142,12 @@ const statusCard = document.getElementById("status-card");
                     console.error("load system settings error:", err);
                     setWorkSettingsStatus(err?.message || "Не удалось загрузить настройки", "error");
                 });
+            }
+            if (next === "work-clients-page") {
+                refreshOnline();
+            }
+            if (next === "work-client-devices-page") {
+                loadDevices();
             }
             if (next === "work-sub-settings-page") {
                 loadSubscriptionSettings();
@@ -8130,7 +8305,7 @@ const statusCard = document.getElementById("status-card");
             const userId = Number(workState.selectedUserId || 0);
             if (!userId) return;
             const user = workState.overview?.user || {};
-            const label = user.name || (user.username ? `@${user.username}` : `#${userId}`);
+            const label = user.name || (user.username ? `@${privateText(user.username)}` : `#${userId}`);
             if (!window.confirm(`Удалить клиента «${label}» полностью? Это нельзя отменить.`)) return;
             if (!window.confirm("Точно удалить? Подписки и платежи клиента тоже будут стёрты.")) return;
             // Сразу уходим к списку клиентов, удаление идёт в фоне.

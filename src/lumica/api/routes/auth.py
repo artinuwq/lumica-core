@@ -273,7 +273,10 @@ def register_auth_routes(app, deps):
                     else {
                         "status": sub.status,
                         "access_until": sub.access_until.isoformat() if sub.access_until else None,
-                        "price_amount": str(sub.price_amount) if sub.price_amount is not None else None,
+                        # Участнику семьи цену администратора не показываем.
+                        "price_amount": str(sub.price_amount)
+                        if sub.price_amount is not None and sub.user_id == user.id
+                        else None,
                     },
                     "features": {
                         "cloud_enabled": cloud_enabled,

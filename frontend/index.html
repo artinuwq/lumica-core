@@ -776,8 +776,20 @@
                             <div id="work-client-nav-row" class="work-bind-actions work-bind-actions-auto">
                                 <button id="work-client-subscriptions-btn" type="button" class="work-btn work-btn-center" data-work-nav="work-client-connections-page">Подписки</button>
                                 <button id="work-client-group-btn" type="button" class="work-btn work-btn-center hidden" data-work-nav="work-client-group-page">Группа</button>
+                                <button id="work-client-devices-btn" type="button" class="work-btn work-btn-center" data-work-nav="work-client-devices-page">Устройства</button>
                                 <button id="work-client-to-admin-btn" type="button" class="work-btn work-btn-center hidden">К Администратору</button>
                             </div>
+                        </section>
+
+                        <section id="work-client-devices-page" class="work-page hidden">
+                            <div class="work-page-head">
+                                <button class="work-back-btn" data-work-back="work-client-page">← Назад</button>
+                                <div class="work-page-title">Устройства</div>
+                            </div>
+                            <button id="work-devices-raw-btn" type="button" class="work-btn work-btn-center">Сырые данные</button>
+                            <button id="work-devices-merge-btn" type="button" class="work-btn work-btn-center">Объединить</button>
+                            <div id="work-devices-status" class="work-note" role="status"></div>
+                            <div id="work-devices-list" class="work-links-list"></div>
                         </section>
 
                         <section id="work-client-connections-page" class="work-page hidden">
@@ -1185,6 +1197,10 @@
                     <div id="work-filter-servers" class="work-chip-grid" data-filter-group="servers">
                         <div class="field-hint">Серверы появятся, когда у клиентов будут подписки на них.</div>
                     </div>
+                </div>
+                <div class="form-card">
+                    <div class="form-card-title">Отображение</div>
+                    <button id="work-privacy-toggle" type="button" class="work-chip" aria-pressed="false">👁 Скрывать юзернеймы и ID</button>
                 </div>
                 <div class="work-bind-actions work-bind-actions-row">
                     <button id="work-filter-reset" type="button" class="work-btn work-btn-center">Сбросить</button>

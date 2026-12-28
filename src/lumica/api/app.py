@@ -53,6 +53,8 @@ from lumica.domain.models import (
 )
 from lumica.services.panels import PanelRegistry, extract_clients_from_panel_inbound, protocol_to_group_key
 from lumica.services.panels.registry import encrypt_payload
+from lumica.api.routes.devices import register_device_routes
+from lumica.api.routes.online import register_online_routes
 from lumica.services.panels import ensure_default_groups, sync_group_members_from_inbounds
 from lumica.services.settings import (
     CLOUD_VISIBILITY_KEY,
@@ -216,6 +218,8 @@ def create_app():
     register_application_routes(app, route_deps)
     register_payment_routes(app, route_deps)
     register_group_routes(app, route_deps)
+    register_device_routes(app, route_deps)
+    register_online_routes(app, route_deps)
 
     return app
 

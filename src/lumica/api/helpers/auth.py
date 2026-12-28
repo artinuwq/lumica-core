@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from lumica.services.access import access_subscription
 from lumica.services.distribution.service import priority_view
 
 def build_auth_helpers(deps):
@@ -8,12 +9,7 @@ def build_auth_helpers(deps):
     globals().update(deps)
 
     def _active_subscription(db, user_id: int) -> Subscription | None:
-        sub = (
-            db.query(Subscription)
-            .filter(Subscription.user_id == user_id)
-            .order_by(Subscription.id.desc())
-            .first()
-        )
+        sub = access_subscription(db, user_id)
         if not sub:
             return None
         status = (sub.status or "").strip().lower()

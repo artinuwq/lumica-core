@@ -114,6 +114,10 @@ class XuiProvider(PanelProvider):
                 snapshot[key] = None
         return snapshot
 
+    def online_clients(self, panel: Panel, auth: dict) -> list[str]:
+        rows = _api_object(self._client(panel, auth).get_online_clients())
+        return [str(name) for name in rows] if isinstance(rows, list) else []
+
     def list_inbounds(self, panel: Panel, auth: dict) -> list[dict]:
         return self._client(panel, auth).get_inbounds()
 
@@ -185,6 +189,11 @@ class XuiProvider(PanelProvider):
         if not isinstance(rows, list):
             rows = []
         return [self._normalize_panel_client(item) for item in rows if item.get("email")]
+
+    def list_client_hwids(self, panel: Panel, auth: dict, email: str) -> list[dict]:
+        payload = self._client(panel, auth).client_hwids(email)
+        rows = self._unwrap_clients_payload(payload)
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
 
     def get_panel_client(self, panel: Panel, auth: dict, email: str) -> dict | None:
         wanted = str(email or "").strip()
