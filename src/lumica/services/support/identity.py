@@ -73,8 +73,23 @@ def issue_credentials(db, user_id: int) -> tuple[str, str]:
     else:
         revoke_sessions(db, user_id)
     row.key_hash = security.hash_secret(key)
+    row.key_enc = encrypt_payload({"support_key": key})
     db.flush()
     return row.support_id, key
+
+
+def get_or_create_credentials(db, user_id: int) -> tuple[str, str]:
+    """Возвращает действующие данные; старые записи без шифротекста безопасно перевыпускает."""
+    row = db.query(SupportCredential).filter_by(user_id=user_id).first()
+    if row is not None and row.key_enc:
+        try:
+            key = str(decrypt_payload(row.key_enc).get("support_key") or "")
+        except (ValueError, KeyError, UnicodeError):
+            key = ""
+        if key and security.verify_secret(row.key_hash, key):
+            return row.support_id, key
+    # Ключ старых установок нельзя восстановить из хеша. Выпускаем новый один раз.
+    return issue_credentials(db, user_id)
 
 
 def check_credentials(db, support_id: str, key: str) -> User | None:

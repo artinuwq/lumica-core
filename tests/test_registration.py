@@ -88,13 +88,17 @@ def test_client_state_found_applicant_or_new():
 
 def test_menu_layouts_per_state():
     assert _buttons(menus.user_menu("active")) == [
-        ["📋 Подписка", "💳 Оплатить"], ["🖥 Статус серверов", "🌐 Центр Lumica"], ["⚙️ Настройки"],
+        ["📋 Подписка", "💳 Оплатить"], ["🛟 Поддержка", "🌐 Центр Lumica"], ["⚙️ Настройки"],
     ]
     new = menus.user_menu("new")
-    assert _buttons(new) == [["📝 Регистрация"], ["⚙️ Настройки", "🌐 Центр Lumica"]]
+    assert _buttons(new) == [
+        ["📝 Регистрация"], ["🛟 Поддержка", "🌐 Центр Lumica"], ["⚙️ Настройки"],
+    ]
     assert new.inline_keyboard[0][0].callback_data == "menu:register"
     applicant = menus.user_menu("applicant")
-    assert _buttons(applicant) == [["📨 Статус заявки"], ["⚙️ Настройки", "🌐 Центр Lumica"]]
+    assert _buttons(applicant) == [
+        ["📨 Статус заявки"], ["🛟 Поддержка", "🌐 Центр Lumica"], ["⚙️ Настройки"],
+    ]
     assert "Статус серверов" not in str(_buttons(new)) + str(_buttons(applicant))
     assert menus.main_menu_content(False, "new")[0] == menus.GREETINGS["new"]
 
@@ -105,7 +109,7 @@ def test_welcome_texts_and_buttons():
     found = welcome.welcome_text("active")
     assert found.startswith("Привет! Это официальный (насколько возможно) бот Lumica")
     assert "Подписка найдена" in found and "Подписка не найдена" not in found
-    for section in ("📋 Подписка", "💳 Оплатить", "🖥 Статус серверов", "⚙️ Настройки", "Центр Lumica"):
+    for section in ("📋 Подписка", "💳 Оплатить", "🛟 Поддержка", "Центр Lumica", "⚙️ Настройки"):
         assert section in found
     missing = welcome.welcome_text("new")
     assert "Подписка не найдена" in missing and "мы добавим связь" in missing

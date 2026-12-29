@@ -30,9 +30,15 @@ def _buttons(markup):
 def test_user_and_admin_menus_have_requested_layout(monkeypatch):
     monkeypatch.delenv("WEBAPP_URL", raising=False)
     assert _buttons(menus.user_menu()) == [
-        ["📋 Подписка", "💳 Оплатить"], ["🖥 Статус серверов", "🌐 Центр Lumica"], ["⚙️ Настройки"],
+        ["📋 Подписка", "💳 Оплатить"], ["🛟 Поддержка", "🌐 Центр Lumica"], ["⚙️ Настройки"],
     ]
     assert menus.USER_GREETING.startswith("Здравствуйте! Добро пожаловать в инфраструктуру Lumica.")
+    assert _buttons(menus.user_menu(menus.STATE_NEW)) == [
+        ["📝 Регистрация"], ["🛟 Поддержка", "🌐 Центр Lumica"], ["⚙️ Настройки"],
+    ]
+    assert _buttons(menus.user_menu(menus.STATE_APPLICANT)) == [
+        ["📨 Статус заявки"], ["🛟 Поддержка", "🌐 Центр Lumica"], ["⚙️ Настройки"],
+    ]
     admin = menus.admin_menu()
     assert _buttons(admin) == [["Открыть mini app"], ["Подписка"], ["Настройки"]]
     assert admin.inline_keyboard[0][0].web_app.url == "https://lumica.duckdns.org/"

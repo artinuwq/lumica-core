@@ -95,6 +95,19 @@ def test_bad_key_is_rate_limited(app):
     assert codes[0] == 401 and codes[-1] == 429
 
 
+def test_support_credentials_are_reusable_until_rotated(app):
+    user_id, support_id, key = make_user()
+    with SessionLocal() as db:
+        saved_id, saved_key = identity.get_or_create_credentials(db, user_id)
+        assert (saved_id, saved_key) == (support_id, key)
+
+        new_id, new_key = identity.issue_credentials(db, user_id)
+        db.commit()
+        reused_id, reused_key = identity.get_or_create_credentials(db, user_id)
+        assert (reused_id, reused_key) == (new_id, new_key)
+        assert (reused_id, reused_key) != (support_id, key)
+
+
 def test_rotation_revokes_sessions(app):
     user_id, sid, key = make_user()
     client, _, _ = login(app, sid, key)

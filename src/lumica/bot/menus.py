@@ -10,7 +10,7 @@ from decimal import Decimal, InvalidOperation
 from aiogram import Router, types
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 
 from lumica.domain.models import (
     Application, AppSetting, Group, Panel, Subscription, SubscriptionVpnAccount, User, VpnAccount,
@@ -23,17 +23,21 @@ from lumica.services.panel_sub import sub_prefixes, subscription_url
 from lumica.services.bulk.service import get_or_create_token, has_active_subscription, has_bulk_sources
 from lumica.services.panel_labels import server_code
 from lumica.services.roles import is_authorized, load_role_bindings, role_allows
+from lumica.services.support import identity as support_identity
+from lumica.services.support import oidc as support_oidc
+from lumica.services.support import security as support_security
 
 from .rich import answer_collapsible
 
 router = Router(name="menus")
+SUPPORT_ROTATE_LIMITER = support_security.RateLimiter()
 
 DEFAULT_WEBAPP_URL = "https://lumica.duckdns.org/"
 USER_GREETING = (
     "Здравствуйте! Добро пожаловать в инфраструктуру Lumica. Здесь вы можете посмотреть подписки, "
     "статус инфраструктуры и связаться с поддержкой."
 )
-HELP_TEXT = "Здесь будет справка."
+HELP_TEXT = "🌐 Центр Lumica"
 
 # Состояние клиента определяет, какое меню ему показывать.
 STATE_ACTIVE = "active"        # подписка найдена
@@ -73,30 +77,30 @@ def support_url() -> str:
 
 
 def user_menu(state: str = STATE_ACTIVE) -> InlineKeyboardMarkup:
-    settings_help_row = [
-        InlineKeyboardButton(text="⚙️ Настройки", callback_data="menu:settings"),
+    support_center_row = [
+        InlineKeyboardButton(text="🛟 Поддержка", callback_data="menu:support"),
         InlineKeyboardButton(text="🌐 Центр Lumica", callback_data="menu:help"),
     ]
+    settings_row = [InlineKeyboardButton(text="⚙️ Настройки", callback_data="menu:settings")]
     if state == STATE_NEW:
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📝 Регистрация", callback_data="menu:register")],
-            settings_help_row,
+            support_center_row,
+            settings_row,
         ])
     if state == STATE_APPLICANT:
         return InlineKeyboardMarkup(inline_keyboard=[
             [InlineKeyboardButton(text="📨 Статус заявки", callback_data="menu:appstatus")],
-            settings_help_row,
+            support_center_row,
+            settings_row,
         ])
     return InlineKeyboardMarkup(inline_keyboard=[
         [
             InlineKeyboardButton(text="📋 Подписка", callback_data="menu:subscription"),
             InlineKeyboardButton(text="💳 Оплатить", callback_data="menu:pay"),
         ],
-        [
-            InlineKeyboardButton(text="🖥 Статус серверов", callback_data="menu:status"),
-            InlineKeyboardButton(text="🌐 Центр Lumica", callback_data="menu:help"),
-        ],
-        [InlineKeyboardButton(text="⚙️ Настройки", callback_data="menu:settings")],
+        support_center_row,
+        settings_row,
     ])
 
 
@@ -120,7 +124,7 @@ def no_details_keyboard() -> InlineKeyboardMarkup:
 
 
 def page_back_keyboard(label: str) -> InlineKeyboardMarkup:
-    """Кнопка внизу «страницы» (статус серверов, справка): возвращает в меню, меняя это же сообщение."""
+    """Кнопка внизу страницы возвращает в меню, меняя это же сообщение."""
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=label, callback_data="menu:back")]])
 
 
@@ -464,20 +468,145 @@ async def subscription_menu(query: CallbackQuery) -> None:
         await send_subscription_info(query.message, query.from_user)
 
 
-@router.callback_query(lambda query: query.data == "menu:status")
-async def status_menu(query: CallbackQuery) -> None:
-    """Страница «Статус серверов»: сообщение меняется на статус, внизу кнопка [Меню]."""
-    await query.answer()
+def support_site_url() -> str:
+    """Публичная страница входа в поддержку на том же домене, что и Mini App."""
+    base = support_oidc.site_url()
+    if not base:
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(public_base_url(fallback=webapp_url()))
+        base = f"{parsed.scheme}://{parsed.netloc}" if parsed.netloc else ""
+    return f"{base.rstrip('/')}/login" if base else ""
+
+
+def _is_private_user_chat(query: CallbackQuery) -> bool:
+    if not query.from_user or not query.message:
+        return False
+    chat = getattr(query.message, "chat", None)
+    if chat is None:
+        return True
+    return getattr(chat, "type", None) == "private" and getattr(chat, "id", None) == query.from_user.id
+
+
+def _load_support_credentials(telegram_user) -> tuple[str, str]:
     with SessionLocal() as db:
-        text = servers_status_text(db)
-    await _show_page(query, text or "Данные о серверах пока недоступны.", page_back_keyboard("Меню"))
+        user = support_identity.resolve_telegram_user(
+            db, str(telegram_user.id), telegram_user.full_name, telegram_user.username
+        )
+        support_id, key = support_identity.get_or_create_credentials(db, user.id)
+        db.commit()
+        return support_id, key
+
+
+def support_page_text(support_id: str, key: str) -> str:
+    account_url = html.escape(support_url(), quote=True)
+    site_url = support_site_url()
+    site_link = f'<a href="{html.escape(site_url, quote=True)}">клик</a>' if site_url else "недоступен"
+    return (
+        "Для обращения в поддержку вы можете написать на рабочий аккаунт:\n"
+        f'<a href="{account_url}">рабочий аккаунт Lumica</a>\n\n'
+        f"Также можете воспользоваться сайтом: {site_link}\n\n"
+        "Ваш персональный вход\n"
+        f"Логин: <code>{html.escape(support_id)}</code>\n"
+        f"Пароль: <code>{html.escape(key)}</code>\n\n"
+        "Сохраните эти данные где-нибудь в заметках — они понадобятся при обращении в поддержку."
+    )
+
+
+def support_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [
+            InlineKeyboardButton(text="📋 Скопировать", callback_data="support:copy"),
+            InlineKeyboardButton(text="💾 Сохранить", callback_data="support:save"),
+        ],
+        [
+            InlineKeyboardButton(text="Назад", callback_data="menu:back"),
+            InlineKeyboardButton(text="🔄 Перевыпустить", callback_data="support:rotate"),
+        ],
+    ])
+
+
+@router.callback_query(lambda query: query.data == "menu:support")
+async def support_menu(query: CallbackQuery) -> None:
+    if not query.from_user or not query.message:
+        await query.answer()
+        return
+    if not _is_private_user_chat(query):
+        await query.answer("Персональные данные доступны только в личном чате с ботом.", show_alert=True)
+        return
+    await query.answer()
+    support_id, key = _load_support_credentials(query.from_user)
+    await _show_page(query, support_page_text(support_id, key), support_keyboard())
+
+
+@router.callback_query(lambda query: query.data == "support:copy")
+async def copy_support_credentials(query: CallbackQuery) -> None:
+    if not query.from_user or not query.message:
+        await query.answer()
+        return
+    if not _is_private_user_chat(query):
+        await query.answer("Персональные данные доступны только в личном чате с ботом.", show_alert=True)
+        return
+    support_id, key = _load_support_credentials(query.from_user)
+    await query.answer("Данные отправлены отдельным сообщением")
+    await query.message.answer(
+        f"<pre>{html.escape(support_id)}\n{html.escape(key)}</pre>",
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(lambda query: query.data == "support:save")
+async def save_support_credentials(query: CallbackQuery) -> None:
+    if not query.from_user or not query.message:
+        await query.answer()
+        return
+    if not _is_private_user_chat(query):
+        await query.answer("Персональные данные доступны только в личном чате с ботом.", show_alert=True)
+        return
+    support_id, key = _load_support_credentials(query.from_user)
+    content = (
+        "Lumica — данные для входа в поддержку\n"
+        f"Логин: {support_id}\n"
+        f"Пароль: {key}\n"
+        f"Сайт: {support_site_url()}\n"
+    )
+    document = BufferedInputFile(content.encode("utf-8"), filename="lumica-support-access.txt")
+    await query.answer("Файл с данными подготовлен")
+    await query.message.answer_document(
+        document=document,
+        caption="Скачайте файл или перешлите его в «Избранное», чтобы сохранить данные.",
+    )
+
+
+@router.callback_query(lambda query: query.data == "support:rotate")
+async def rotate_support_credentials(query: CallbackQuery) -> None:
+    if not query.from_user or not query.message:
+        await query.answer()
+        return
+    if not _is_private_user_chat(query):
+        await query.answer("Персональные данные доступны только в личном чате с ботом.", show_alert=True)
+        return
+    if not SUPPORT_ROTATE_LIMITER.allow(f"rotate:{query.from_user.id}", 5, 3600):
+        await query.answer("Слишком часто. Попробуйте позже.", show_alert=True)
+        return
+    with SessionLocal() as db:
+        user = support_identity.resolve_telegram_user(
+            db, str(query.from_user.id), query.from_user.full_name, query.from_user.username
+        )
+        support_id, key = support_identity.issue_credentials(db, user.id)
+        db.commit()
+    await query.answer("Данные перевыпущены")
+    await _show_page(query, support_page_text(support_id, key), support_keyboard())
 
 
 @router.callback_query(lambda query: query.data == "menu:help")
 async def help_menu(query: CallbackQuery) -> None:
-    """«Центр Lumica»: справка появится позже, пока заглушка с кнопкой [Назад]."""
+    """Центр Lumica: пока показывает мониторинг инфраструктуры."""
     await query.answer()
-    await _show_page(query, HELP_TEXT, page_back_keyboard("Назад"))
+    with SessionLocal() as db:
+        status = servers_status_text(db)
+    text = HELP_TEXT + "\n\n" + (status or "Состояние серверов пока недоступно.")
+    await _show_page(query, text, page_back_keyboard("Назад"))
 
 
 @router.callback_query(lambda query: query.data == "menu:back")

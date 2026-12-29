@@ -698,6 +698,7 @@ class SupportCredential(Base, TimestampMixin):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
     support_id = Column(String, nullable=False, unique=True)
     key_hash = Column(String, nullable=False)  # Argon2id
+    key_enc = Column(String, nullable=True)  # Fernet; нужен для повторного показа в Telegram
 
 
 class WebSession(Base, TimestampMixin):
