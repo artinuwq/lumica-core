@@ -10,7 +10,10 @@ from decimal import Decimal, InvalidOperation
 from aiogram import Router, types
 from aiogram.exceptions import TelegramAPIError
 from aiogram.filters import Command
-from aiogram.types import BufferedInputFile, CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+from aiogram.types import (
+    BufferedInputFile, CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup,
+    InputMediaDocument, WebAppInfo,
+)
 
 from lumica.domain.models import (
     Application, AppSetting, Group, Panel, Subscription, SubscriptionVpnAccount, User, VpnAccount,
@@ -513,10 +516,40 @@ def support_page_text(support_id: str, key: str) -> str:
     )
 
 
-def support_keyboard() -> InlineKeyboardMarkup:
+def support_copy_text(support_id: str, key: str) -> str:
+    """Вся информация для поддержки в одном тексте, который Telegram копирует кнопкой."""
+    site_url = support_site_url() or "недоступен"
+    return "\n".join((
+        f"Контакт: {support_url()}",
+        f"Сайт: {site_url}",
+        f"Логин: {support_id}",
+        f"Пароль: {key}",
+    ))
+
+
+def support_file_content(support_id: str, key: str) -> str:
+    """Полная информация для файла, включая оба адреса поддержки."""
+    site_url = support_site_url() or "недоступен"
+    return "\n".join((
+        "Lumica — данные для обращения в поддержку",
+        "",
+        f"Рабочий аккаунт: {support_url()}",
+        f"Сайт: {site_url}",
+        "",
+        f"Логин: {support_id}",
+        f"Пароль: {key}",
+        "",
+        "Храните этот файл в безопасном месте.",
+    ))
+
+
+def support_keyboard(support_id: str, key: str) -> InlineKeyboardMarkup:
+    copy_text = support_copy_text(support_id, key)
+    if len(copy_text) > 256:
+        raise ValueError("Support information exceeds Telegram CopyTextButton's 256-character limit")
     return InlineKeyboardMarkup(inline_keyboard=[
         [
-            InlineKeyboardButton(text="📋 Скопировать", callback_data="support:copy"),
+            InlineKeyboardButton(text="📋 Скопировать", copy_text=CopyTextButton(text=copy_text)),
             InlineKeyboardButton(text="💾 Сохранить", callback_data="support:save"),
         ],
         [
@@ -536,23 +569,7 @@ async def support_menu(query: CallbackQuery) -> None:
         return
     await query.answer()
     support_id, key = _load_support_credentials(query.from_user)
-    await _show_page(query, support_page_text(support_id, key), support_keyboard())
-
-
-@router.callback_query(lambda query: query.data == "support:copy")
-async def copy_support_credentials(query: CallbackQuery) -> None:
-    if not query.from_user or not query.message:
-        await query.answer()
-        return
-    if not _is_private_user_chat(query):
-        await query.answer("Персональные данные доступны только в личном чате с ботом.", show_alert=True)
-        return
-    support_id, key = _load_support_credentials(query.from_user)
-    await query.answer("Данные отправлены отдельным сообщением")
-    await query.message.answer(
-        f"<pre>{html.escape(support_id)}\n{html.escape(key)}</pre>",
-        parse_mode="HTML",
-    )
+    await _show_page(query, support_page_text(support_id, key), support_keyboard(support_id, key))
 
 
 @router.callback_query(lambda query: query.data == "support:save")
@@ -563,19 +580,33 @@ async def save_support_credentials(query: CallbackQuery) -> None:
     if not _is_private_user_chat(query):
         await query.answer("Персональные данные доступны только в личном чате с ботом.", show_alert=True)
         return
+
     support_id, key = _load_support_credentials(query.from_user)
-    content = (
-        "Lumica — данные для входа в поддержку\n"
-        f"Логин: {support_id}\n"
-        f"Пароль: {key}\n"
-        f"Сайт: {support_site_url()}\n"
+    document = BufferedInputFile(
+        support_file_content(support_id, key).encode("utf-8"),
+        filename="lumica-support-access.txt",
     )
-    document = BufferedInputFile(content.encode("utf-8"), filename="lumica-support-access.txt")
-    await query.answer("Файл с данными подготовлен")
-    await query.message.answer_document(
-        document=document,
-        caption="Скачайте файл или перешлите его в «Избранное», чтобы сохранить данные.",
+    media = InputMediaDocument(
+        media=document,
+        caption=support_page_text(support_id, key),
+        parse_mode="HTML",
     )
+
+    # Bot API 7.11+ позволяет превратить исходное текстовое сообщение в документ.
+    # Карточка остаётся на месте, но все старые кнопки удаляются.
+    try:
+        await query.message.edit_media(
+            media=media,
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[]),
+        )
+    except TelegramAPIError:
+        await query.answer("Не удалось прикрепить файл. Попробуйте ещё раз.", show_alert=True)
+        return
+
+    await query.answer("Файл с данными сохранён")
+    is_admin, state = resolve_menu_context(query.from_user.id)
+    menu_text, menu_markup = main_menu_content(is_admin, state)
+    await query.message.answer(menu_text, reply_markup=menu_markup, parse_mode="HTML")
 
 
 @router.callback_query(lambda query: query.data == "support:rotate")
@@ -596,7 +627,7 @@ async def rotate_support_credentials(query: CallbackQuery) -> None:
         support_id, key = support_identity.issue_credentials(db, user.id)
         db.commit()
     await query.answer("Данные перевыпущены")
-    await _show_page(query, support_page_text(support_id, key), support_keyboard())
+    await _show_page(query, support_page_text(support_id, key), support_keyboard(support_id, key))
 
 
 @router.callback_query(lambda query: query.data == "menu:help")

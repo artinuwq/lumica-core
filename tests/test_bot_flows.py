@@ -51,6 +51,68 @@ def test_webapp_url_env_override_ignores_placeholder(monkeypatch):
     assert menus.webapp_url() == "https://my.host/app"
 
 
+def test_support_copy_button_copies_contact_site_and_credentials(monkeypatch):
+    monkeypatch.setattr(menus, "support_url", lambda: "https://t.me/lumica_support")
+    monkeypatch.setattr(menus, "support_site_url", lambda: "https://lumica.example/login")
+
+    markup = menus.support_keyboard("LM-ABCD-EFGH", "AAAA-BBBB-CCCC-DDDD-EEEE")
+    copy_button = markup.inline_keyboard[0][0]
+
+    assert copy_button.text == "📋 Скопировать"
+    copied = copy_button.copy_text.text
+    assert "Контакт: https://t.me/lumica_support" in copied
+    assert "Сайт: https://lumica.example/login" in copied
+    assert "Логин: LM-ABCD-EFGH" in copied
+    assert "Пароль: AAAA-BBBB-CCCC-DDDD-EEEE" in copied
+    assert len(copied) <= 256
+
+    saved = menus.support_file_content("LM-ABCD-EFGH", "AAAA-BBBB-CCCC-DDDD-EEEE")
+    assert "Рабочий аккаунт: https://t.me/lumica_support" in saved
+    assert "Сайт: https://lumica.example/login" in saved
+    assert "Логин: LM-ABCD-EFGH" in saved
+    assert "Пароль: AAAA-BBBB-CCCC-DDDD-EEEE" in saved
+
+
+def test_save_support_credentials_replaces_card_with_file_and_posts_menu(monkeypatch):
+    import asyncio
+
+    from aiogram.types import InputMediaDocument
+
+    monkeypatch.setattr(
+        menus,
+        "_load_support_credentials",
+        lambda _user: ("LM-ABCD-EFGH", "AAAA-BBBB-CCCC-DDDD-EEEE"),
+    )
+    monkeypatch.setattr(menus, "support_url", lambda: "https://t.me/lumica_support")
+    monkeypatch.setattr(menus, "support_site_url", lambda: "https://lumica.example/login")
+    monkeypatch.setattr(menus, "resolve_menu_context", lambda _user_id: (False, menus.STATE_ACTIVE))
+    monkeypatch.setattr(menus, "main_menu_content", lambda _is_admin, _state: ("Главное меню", menus.user_menu()))
+
+    message = SimpleNamespace(
+        chat=SimpleNamespace(type="private", id=123),
+        edit_media=AsyncMock(),
+        answer=AsyncMock(),
+    )
+    query = SimpleNamespace(
+        from_user=SimpleNamespace(id=123),
+        message=message,
+        answer=AsyncMock(),
+    )
+
+    asyncio.run(menus.save_support_credentials(query))
+
+    edit_kwargs = message.edit_media.await_args.kwargs
+    media = edit_kwargs["media"]
+    assert isinstance(media, InputMediaDocument)
+    assert media.media.filename == "lumica-support-access.txt"
+    assert "Логин: <code>LM-ABCD-EFGH</code>" in media.caption
+    assert "Пароль: <code>AAAA-BBBB-CCCC-DDDD-EEEE</code>" in media.caption
+    assert edit_kwargs["reply_markup"].inline_keyboard == []
+    assert message.answer.await_args.args[0] == "Главное меню"
+    assert message.answer.await_args.kwargs["reply_markup"] == menus.user_menu()
+    query.answer.assert_awaited_once_with("Файл с данными сохранён")
+
+
 def test_subscription_message_quotes_links_and_pluralizes():
     sub = SimpleNamespace(
         status="active", access_until=datetime(2026, 11, 18), price_amount=Decimal("500.00"), id=1, user_id=1
