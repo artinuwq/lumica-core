@@ -57,7 +57,7 @@ from lumica.api.routes.devices import register_device_routes
 from lumica.api.routes.online import register_online_routes
 from lumica.api.routes.support_admin import register_support_admin_routes
 from lumica.api.routes.support_miniapp import register_support_miniapp_routes
-from lumica.api.routes.support_web import is_support_host, register_support_web_routes, support_page
+from lumica.api.routes.support_web import register_support_web_routes
 from lumica.services.support.security import RateLimiter
 from lumica.services.panels import ensure_default_groups, sync_group_members_from_inbounds
 from lumica.services.settings import (
@@ -202,8 +202,6 @@ def create_app():
 
     @app.get("/")
     def index():
-        if is_support_host():
-            return support_page()
         response = make_response(render_template("index.html"))
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"

@@ -115,14 +115,15 @@ Invariant: none of the other layers duplicate update logic - they all call
 ## Web support
 
 Site: `frontend/support/`; API: `api/routes/support_*.py`; logic: `services/support/`.
-Without `SUPPORT_WEB_URL` it is served at `/support`; with it, also at `/` of that host.
+It shares the Mini App domain (`PUBLIC_BASE_URL` / `WEBAPP_URL`): in a plain browser `/`
+redirects to `/support`, inside Telegram it opens the Mini App.
 
 `.env` (put HTTPS reverse proxy in front and pass the `Host` header):
 
-- `SUPPORT_WEB_URL=https://support.example.com`
+- `WEBAPP_URL=https://your-domain` - the same one the Mini App already uses
 - `SUPPORT_TRUSTED_PROXY_HOPS=1` - required behind a proxy, or all visitors share one rate limit
 - `TELEGRAM_OIDC_CLIENT_ID`, `TELEGRAM_OIDC_CLIENT_SECRET` - BotFather, Login Widget;
-  register `<SUPPORT_WEB_URL>/auth/telegram/callback` as an allowed URL
+  register `https://your-domain/auth/telegram/callback` as an allowed URL
 - `PANEL_SECRET_KEY` - required to store admin TOTP secrets
 - optional `SUPPORT_SMTP_HOST/PORT/USER/PASSWORD/FROM` - mail guests about replies
 

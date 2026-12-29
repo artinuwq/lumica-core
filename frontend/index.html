@@ -4,6 +4,14 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>Lumica Mini App</title>
+    <script>
+        // Стоит до загрузки скрипта Telegram: сайт поддержки не должен зависеть от его доступности.
+        (function () {
+            var inTelegram = location.hash.indexOf("tgWebAppData") !== -1;
+            try { inTelegram = inTelegram || !!sessionStorage.getItem("__telegram__initParams"); } catch (e) {}
+            if (!inTelegram && !/[?&]dev=1(&|$)/.test(location.search)) location.replace("/support");
+        })();
+    </script>
     <script src="https://telegram.org/js/telegram-web-app.js"></script>
     <link rel="stylesheet" href="static/assets/css/app.css">
 </head>

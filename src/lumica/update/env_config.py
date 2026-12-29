@@ -27,7 +27,6 @@ REGISTRY: dict[str, ConfigSpec] = {
     spec.key: spec
     for spec in [
         ConfigSpec("WEBAPP_URL", "url", "URL Telegram mini app, открываемого кнопкой /start"),
-        ConfigSpec("SUPPORT_WEB_URL", "url", "Адрес сайта поддержки, например https://support.example.com", allow_empty=True),
         ConfigSpec("SUPPORT_TRUSTED_PROXY_HOPS", "int", "Число доверенных reverse proxy перед сайтом"),
         ConfigSpec("ADMIN_TELEGRAM_IDS", "text", "Telegram ID администраторов через запятую", allow_empty=True),
         ConfigSpec("OWNER_TELEGRAM_IDS", "text", "Telegram ID владельцев через запятую", allow_empty=True),

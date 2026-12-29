@@ -8,7 +8,6 @@ import os
 from datetime import timedelta
 from functools import wraps
 from pathlib import Path
-from urllib.parse import urlparse
 
 from flask import Blueprint, g, jsonify, make_response, redirect, request, send_file
 
@@ -47,11 +46,6 @@ def set_cookie(response, name: str, value: str, max_age: int) -> None:
 
 def csrf_for(token: str) -> str:
     return security.token_digest(token, "web-csrf")
-
-
-def is_support_host() -> bool:
-    host = urlparse(oidc.site_url()).netloc.lower()
-    return bool(host) and request.host.lower() == host
 
 
 def support_page():
@@ -346,4 +340,4 @@ def register_support_web_routes(app, limiter: security.RateLimiter) -> None:
     app.register_blueprint(bp)
 
 
-__all__ = ["register_support_web_routes", "support_page", "is_support_host", "api", "fail", "client_ip"]
+__all__ = ["register_support_web_routes", "support_page", "api", "fail", "client_ip"]

@@ -7,16 +7,20 @@ import hashlib
 import os
 import secrets
 from functools import lru_cache
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import jwt
 import requests
+
+from lumica.services.bulk.links import public_base_url
 
 ISSUER = "https://oauth.telegram.org"
 
 
 def site_url() -> str:
-    return os.getenv("SUPPORT_WEB_URL", "").strip().rstrip("/")
+    """Сайт поддержки живёт на том же домене, что и Mini App (PUBLIC_BASE_URL / WEBAPP_URL)."""
+    parts = urlsplit(public_base_url())
+    return f"{parts.scheme}://{parts.netloc}" if parts.netloc else ""
 
 
 def enabled() -> bool:

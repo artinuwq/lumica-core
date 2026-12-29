@@ -23,7 +23,6 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setenv("SUPPORT_UPLOAD_DIR", str(tmp_path))
     monkeypatch.setenv("PANEL_SECRET_KEY", "test-panel-secret-key-0123456789")
     monkeypatch.setenv("COOKIE_SECURE", "0")
-    monkeypatch.delenv("SUPPORT_WEB_URL", raising=False)
     monkeypatch.delenv("ROLE_BINDINGS", raising=False)
     return create_app()
 
@@ -157,12 +156,12 @@ def test_admin_flow_step_up_and_claim(app):
         assert db.query(AccountClaim).filter_by(user_id=user_id).one().used_at
 
 
-def test_support_host_serves_site_at_root(app, monkeypatch):
+def test_support_shares_the_mini_app_domain(app, monkeypatch):
+    monkeypatch.setenv("PUBLIC_BASE_URL", "https://lumica.example.test/app")
+    assert oidc.redirect_uri() == "https://lumica.example.test/auth/telegram/callback"
     client = app.test_client()
-    assert "Lumica Mini App" in client.get("/").get_data(as_text=True)
-    monkeypatch.setenv("SUPPORT_WEB_URL", "https://support.example.test")
-    page = client.get("/", base_url="https://support.example.test")
-    assert "Поддержка Lumica" in page.get_data(as_text=True)
+    assert 'location.replace("/support")' in client.get("/").get_data(as_text=True)
+    assert "Поддержка Lumica" in client.get("/support").get_data(as_text=True)
 
 
 def test_id_token_validation(monkeypatch):
