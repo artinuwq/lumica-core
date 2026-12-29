@@ -4,6 +4,79 @@
     const nav = document.getElementById("nav");
     let session = {};
     let flash = null; // одноразовые данные (код доступа, новый ключ)
+    let telegramHandle = "";
+    let toastTimer = null;
+
+    const telegramContact = document.getElementById("telegram-contact");
+    const telegramToggle = document.getElementById("telegram-toggle");
+    const telegramDetail = document.getElementById("telegram-detail");
+    const telegramCopy = document.getElementById("telegram-copy");
+    const toast = document.getElementById("toast");
+
+    function telegramUsername(url) {
+        try {
+            const parsed = new URL(url);
+            if (!["t.me", "telegram.me", "www.t.me", "www.telegram.me"].includes(parsed.hostname.toLowerCase())) {
+                return url || "";
+            }
+            const value = decodeURIComponent(parsed.pathname.split("/").filter(Boolean)[0] || "");
+            if (!value || value.startsWith("+") || ["s", "c"].includes(value.toLowerCase())) return url || "";
+            return `@${value.replace(/^@/, "")}`;
+        } catch (_) {
+            return url || "";
+        }
+    }
+
+    function showToast(message) {
+        if (!toast) return;
+        toast.textContent = message;
+        toast.classList.add("is-visible");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => toast.classList.remove("is-visible"), 1500);
+    }
+
+    function updateTelegramContact(url) {
+        telegramHandle = telegramUsername(url);
+        if (telegramCopy) {
+            telegramCopy.textContent = telegramHandle || "Аккаунт не настроен";
+            telegramCopy.disabled = !telegramHandle || !telegramContact?.classList.contains("is-open");
+        }
+        if (telegramToggle) telegramToggle.disabled = !telegramHandle;
+    }
+
+    async function copyTelegramUsername() {
+        if (!telegramHandle) return;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(telegramHandle);
+            } else {
+                const input = document.createElement("textarea");
+                input.value = telegramHandle;
+                input.setAttribute("readonly", "");
+                input.className = "clipboard-fallback";
+                document.body.append(input);
+                input.select();
+                const copied = document.execCommand("copy");
+                input.remove();
+                if (!copied) throw new Error("Clipboard unavailable");
+            }
+            showToast("Скопировано");
+        } catch (_) {
+            showToast("Не удалось скопировать");
+        }
+    }
+
+    if (telegramToggle) {
+        telegramToggle.addEventListener("click", () => {
+            const opened = telegramContact.classList.toggle("is-open");
+            telegramToggle.setAttribute("aria-expanded", String(opened));
+            telegramToggle.setAttribute("aria-label", opened
+                ? "Скрыть рабочий аккаунт Telegram" : "Показать рабочий аккаунт Telegram");
+            telegramDetail?.setAttribute("aria-hidden", String(!opened));
+            if (telegramCopy) telegramCopy.disabled = !opened || !telegramHandle;
+        });
+    }
+    telegramCopy?.addEventListener("click", copyTelegramUsername);
 
     const STATUS = { unverified: "Unverified", open: "Открыто", in_progress: "В работе",
         waiting_user: "Ждёт вашего ответа", resolved: "Решено", closed: "Закрыто" };
@@ -95,27 +168,64 @@
     }
 
     function loginView() {
-        return [
-            h("h1", {}, "Вход"),
-            new URLSearchParams(location.search).get("error")
-                ? h("p", { class: "error" }, "Telegram не подтвердил вход. Попробуйте ещё раз.") : null,
+        const passwordForm = form("Войти", async (_, v) => signIn(await call("/api/web/login", v)),
+            field("Логин", "support_id", { required: true, autocomplete: "username", placeholder: "Логин из бота Lumica" }),
+            field("Пароль", "support_key", { required: true, type: "password", autocomplete: "current-password" }));
+        passwordForm.classList.remove("panel");
+        passwordForm.classList.add("auth-form");
+
+        const claimForm = form("Привязать", async (_, v) => signIn(await call("/api/web/claim", v)),
+            field("Код привязки", "code", { required: true }));
+        claimForm.classList.remove("panel");
+        claimForm.classList.add("auth-form", "compact-form");
+
+        const guestOpenForm = form("Открыть обращение", async (_, v) => signIn(await call("/api/web/guest/open", v)),
+            field("Номер обращения", "number", { required: true, placeholder: "LS-000001" }),
+            field("Код доступа", "code", { required: true, type: "password" }));
+        guestOpenForm.classList.remove("panel");
+        guestOpenForm.classList.add("auth-form", "compact-form");
+
+        const passwordTab = h("button", { type: "button", class: "auth-tab is-active", role: "tab",
+            "aria-selected": "true", "aria-controls": "auth-password", onclick: () => selectAuthMethod("password") }, "Логин и пароль");
+        const telegramTab = h("button", { type: "button", class: "auth-tab", role: "tab",
+            "aria-selected": "false", "aria-controls": "auth-telegram", onclick: () => selectAuthMethod("telegram") }, "Telegram");
+        const passwordPane = h("div", { class: "auth-pane", id: "auth-password", role: "tabpanel" },
+            passwordForm,
+            h("details", { class: "secondary-action" }, h("summary", {}, "Есть код привязки старой подписки?"),
+                h("p", { class: "meta" }, "Код привязки выдаёт поддержка после проверки, что подписка ваша."), claimForm));
+        const telegramPane = h("div", { class: "auth-pane hidden", id: "auth-telegram", role: "tabpanel" },
             session.telegram_login
-                ? h("a", { class: "button", href: "/auth/telegram/start" }, "Войти через Telegram") : null,
-            h("h2", {}, "По Support ID и ключу"),
-            form("Войти", async (_, v) => signIn(await call("/api/web/login", v)),
-                field("Support ID", "support_id", { required: true, autocomplete: "username" }),
-                field("Support Key", "support_key", { required: true, type: "password", autocomplete: "current-password" })),
-            h("h2", {}, "Открыть гостевое обращение"),
-            form("Открыть", async (_, v) => signIn(await call("/api/web/guest/open", v)),
-                field("Номер обращения", "number", { required: true, placeholder: "LS-000001" }),
-                field("Код доступа", "code", { required: true, type: "password" })),
-            h("h2", {}, "Привязать старую подписку"),
-            h("p", { class: "meta" }, "Код привязки выдаёт поддержка после проверки, что подписка ваша."),
-            form("Привязать", async (_, v) => signIn(await call("/api/web/claim", v)),
-                field("Код привязки", "code", { required: true })),
-            h("p", {}, link("/tickets/new", "Написать без входа"), " (нежелательно: ответ и доступ сложнее)."),
-            h("p", {}, h("a", { href: session.telegram_support, rel: "noopener" }, "Поддержка в Telegram")),
-        ];
+                ? [h("p", { class: "auth-description" }, "Войдите через Telegram — не нужно вводить логин и пароль."),
+                    h("a", { class: "button auth-submit", href: "/auth/telegram/start" }, "Продолжить с Telegram")]
+                : h("p", { class: "meta" }, "Вход через Telegram сейчас недоступен. Используйте логин и пароль."));
+
+        function selectAuthMethod(method) {
+            const passwordActive = method === "password";
+            passwordTab.classList.toggle("is-active", passwordActive);
+            telegramTab.classList.toggle("is-active", !passwordActive);
+            passwordTab.setAttribute("aria-selected", String(passwordActive));
+            telegramTab.setAttribute("aria-selected", String(!passwordActive));
+            passwordPane.classList.toggle("hidden", !passwordActive);
+            telegramPane.classList.toggle("hidden", passwordActive);
+        }
+
+        const errorMessage = new URLSearchParams(location.search).get("error")
+            ? h("p", { class: "error auth-error", role: "alert" }, "Telegram не подтвердил вход. Попробуйте ещё раз.") : null;
+        const authCard = h("section", { class: "panel auth-card" },
+            h("div", { class: "auth-switch", role: "tablist", "aria-label": "Способ входа" }, passwordTab, telegramTab),
+            errorMessage, passwordPane, telegramPane);
+
+        const guestPanel = h("section", { class: "panel guest-card" },
+            h("div", { class: "guest-copy" }, h("h2", {}, "Нужно обратиться без входа?"),
+                h("p", { class: "meta" }, "Можно создать гостевое обращение. Для ответа укажите email — доступ к переписке сохранится по номеру и коду.")),
+            link("/tickets/new", "Создать гостевое обращение", "button guest-button"),
+            h("details", { class: "secondary-action guest-existing" },
+                h("summary", {}, "Уже есть гостевое обращение?"), guestOpenForm));
+
+        return h("div", { class: "auth-layout" },
+            h("div", { class: "auth-heading" }, h("h1", {}, "Вход в Lumica"),
+                h("p", { class: "meta" }, "Выберите удобный способ входа в центр поддержки.")),
+            authCard, guestPanel);
     }
 
     function newTicketView() {
@@ -329,6 +439,7 @@
     async function route() {
         try {
             session = await call("/api/web/session");
+            updateTelegramContact(session.telegram_support);
             renderNav();
             const content = await page();
             if (content) view.replaceChildren(...[content].flat(Infinity).filter(Boolean));
