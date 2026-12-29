@@ -1,0 +1,177 @@
+import io
+import sys
+import time
+from pathlib import Path
+
+import jwt
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from lumica.api.app import create_app
+from lumica.domain.models import AccountClaim, SupportTicket, User, WebSession
+from lumica.infra.db import SessionLocal
+from lumica.services.support import identity, oidc, security
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 16
+X = {"X-Requested-With": "lumica-support"}
+
+
+@pytest.fixture()
+def app(monkeypatch, tmp_path):
+    monkeypatch.setenv("SUPPORT_UPLOAD_DIR", str(tmp_path))
+    monkeypatch.setenv("PANEL_SECRET_KEY", "test-panel-secret-key-0123456789")
+    monkeypatch.setenv("COOKIE_SECURE", "0")
+    monkeypatch.delenv("SUPPORT_WEB_URL", raising=False)
+    monkeypatch.delenv("ROLE_BINDINGS", raising=False)
+    return create_app()
+
+
+def make_user(role="user"):
+    with SessionLocal() as db:
+        user = User(name="Test", role=role)
+        db.add(user)
+        db.flush()
+        support_id, key = identity.issue_credentials(db, user.id)
+        db.commit()
+        return user.id, support_id, key
+
+
+def login(app, support_id, key):
+    client = app.test_client()
+    response = client.post("/api/web/login", json={"support_id": support_id, "support_key": key}, headers=X)
+    assert response.status_code == 200, response.json
+    token = client.get("/api/web/session").json["csrf_token"]
+    return client, {**X, "X-CSRF-Token": token}, response.json["redirect"]
+
+
+def guest_ticket(app, **extra):
+    client = app.test_client()
+    data = {"name": "Guest", "email": "g@example.com", "description": "broken", **extra}
+    return client, client.post("/api/web/tickets", data=data, headers=X)
+
+
+def admin_client(app):
+    user_id, support_id, key = make_user("admin")
+    client, headers, target = login(app, support_id, key)
+    assert target == "/admin_panel"
+    assert client.get("/api/web/admin/tickets").json["mfa_required"]
+    with SessionLocal() as db:
+        secret = identity.start_mfa(db, user_id)
+        db.commit()
+    code = security.totp_at(secret, int(time.time() // 30))
+    assert client.post("/api/web/mfa/verify", json={"code": code}, headers=headers).status_code == 200
+    # тот же код повторно не принимается
+    assert client.post("/api/web/mfa/verify", json={"code": code}, headers=headers).status_code == 401
+    return client, headers
+
+
+def test_login_tickets_and_isolation(app):
+    _, sid, key = make_user()
+    client, headers, target = login(app, sid, key)
+    assert target == "/tickets"
+    assert client.post("/api/web/tickets", data={"description": "x"}, headers=X).status_code == 403
+    ticket = client.post("/api/web/tickets", headers=headers,
+                         data={"description": "no vpn", "files": (io.BytesIO(PNG), "a.png")}).json
+    shown = client.get(f"/api/web/tickets/{ticket['id']}").json["ticket"]
+    attachment = shown["messages"][0]["attachments"][0]["id"]
+    assert client.get(f"/api/web/attachments/{attachment}").status_code == 200
+
+    _, sid2, key2 = make_user()
+    other, _, _ = login(app, sid2, key2)
+    assert other.get(f"/api/web/tickets/{ticket['id']}").status_code == 404
+    assert other.get(f"/api/web/attachments/{attachment}").status_code == 404
+    assert other.get("/admin_panel").headers["Location"].endswith("/tickets")
+    assert other.get("/api/web/admin/tickets").status_code == 403
+    # сессия сайта не открывает API Mini App
+    assert client.get("/api/me").status_code == 401
+
+
+def test_bad_key_is_rate_limited(app):
+    _, sid, _ = make_user()
+    client = app.test_client()
+    codes = [client.post("/api/web/login", json={"support_id": sid, "support_key": "NO"}, headers=X).status_code
+             for _ in range(9)]
+    assert codes[0] == 401 and codes[-1] == 429
+
+
+def test_rotation_revokes_sessions(app):
+    user_id, sid, key = make_user()
+    client, _, _ = login(app, sid, key)
+    with SessionLocal() as db:
+        identity.issue_credentials(db, user_id)
+        db.commit()
+        assert db.query(WebSession).filter_by(user_id=user_id).count() == 0
+        assert identity.check_credentials(db, sid, key) is None
+    assert client.get("/api/web/tickets").status_code == 401
+
+
+def test_guest_access_is_limited_to_one_ticket(app):
+    first_client, first = guest_ticket(app)
+    _, second = guest_ticket(app)
+    assert first.json["access_code"]
+    assert first_client.get(f"/api/web/tickets/{first.json['id']}").json["ticket"]["status"] == "unverified"
+    assert first_client.get(f"/api/web/tickets/{second.json['id']}").status_code == 404
+    assert first_client.get("/api/web/tickets").status_code == 401
+    fresh = app.test_client()
+    body = {"number": first.json["number"], "code": "WRONG"}
+    assert fresh.post("/api/web/guest/open", json=body, headers=X).status_code == 401
+    body["code"] = first.json["access_code"]
+    assert fresh.post("/api/web/guest/open", json=body, headers=X).status_code == 200
+
+
+def test_guest_validation_and_bad_file(app):
+    assert guest_ticket(app, email="nope")[1].status_code == 400
+    with SessionLocal() as db:
+        before = db.query(SupportTicket).count()
+    assert guest_ticket(app, files=(io.BytesIO(b"<svg/>"), "a.png"))[1].status_code == 400
+    with SessionLocal() as db:
+        assert db.query(SupportTicket).count() == before
+
+
+def test_admin_flow_step_up_and_claim(app):
+    admin, headers = admin_client(app)
+    _, created = guest_ticket(app)
+    url = f"/api/web/admin/tickets/{created.json['id']}"
+    assert admin.post(url, json={"status": "in_progress", "priority": "high"}, headers=headers).status_code == 200
+    assert admin.post(f"{url}/messages", data={"body": "hi"}, headers=headers).status_code == 200
+    assert admin.get(url).json["ticket"]["status"] == "waiting_user"
+
+    user_id, _, _ = make_user()
+    code = admin.post(f"/api/web/admin/users/{user_id}/claim-code", json={}, headers=headers).json["code"]
+    client = app.test_client()
+    claimed = client.post("/api/web/claim", json={"code": code}, headers=X).json
+    assert claimed["support_key"]
+    assert client.post("/api/web/claim", json={"code": code}, headers=X).status_code == 401
+
+    admin_id, _, _ = make_user("admin")
+    assert admin.post(f"/api/web/admin/users/{admin_id}/revoke", json={}, headers=headers).status_code == 403
+    with SessionLocal() as db:
+        db.query(WebSession).filter(WebSession.mfa_at.isnot(None)).update(
+            {WebSession.mfa_at: identity.utcnow() - identity.timedelta(minutes=10)})
+        db.commit()
+    assert admin.post(f"/api/web/admin/users/{user_id}/revoke", json={}, headers=headers).json["step_up"]
+    assert admin.get("/api/web/admin/log").json["entries"]
+    with SessionLocal() as db:
+        assert db.query(AccountClaim).filter_by(user_id=user_id).one().used_at
+
+
+def test_support_host_serves_site_at_root(app, monkeypatch):
+    client = app.test_client()
+    assert "Lumica Mini App" in client.get("/").get_data(as_text=True)
+    monkeypatch.setenv("SUPPORT_WEB_URL", "https://support.example.test")
+    page = client.get("/", base_url="https://support.example.test")
+    assert "Поддержка Lumica" in page.get_data(as_text=True)
+
+
+def test_id_token_validation(monkeypatch):
+    monkeypatch.setenv("TELEGRAM_OIDC_CLIENT_ID", "42")
+    private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = int(time.time())
+    claims = {"iss": oidc.ISSUER, "aud": "42", "iat": now, "exp": now + 60, "id": 7}
+    good = jwt.encode(claims, private, algorithm="RS256")
+    assert oidc.verify_id_token(good, private.public_key())["id"] == 7
+    for patch in ({"aud": "43"}, {"exp": now - 1}, {"iss": "https://evil"}):
+        with pytest.raises(jwt.InvalidTokenError):
+            oidc.verify_id_token(jwt.encode({**claims, **patch}, private, algorithm="RS256"), private.public_key())

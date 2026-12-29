@@ -29,7 +29,11 @@ def _run_server(app) -> None:
             return
 
         threads = int(os.getenv("WEB_THREADS", "8"))
-        serve(app, host=host, port=port, threads=threads)
+        options = {}
+        if int(os.getenv("SUPPORT_TRUSTED_PROXY_HOPS", "0") or 0) > 0:
+            # Иначе waitress удаляет X-Forwarded-For, и лимиты считаются по адресу прокси.
+            options["clear_untrusted_proxy_headers"] = False
+        serve(app, host=host, port=port, threads=threads, **options)
         return
 
     raise ValueError(f"Unsupported WEB_SERVER={server!r}. Use 'waitress' or 'flask'.")

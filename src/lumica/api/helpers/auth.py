@@ -213,6 +213,9 @@ def build_auth_helpers(deps):
             return None
         if request.path in csrf_exempt_paths:
             return None
+        # У сайта поддержки своя cookie и своя CSRF-проверка (routes/support_web.py).
+        if request.path.startswith("/api/web/"):
+            return None
 
         raw_token = request.cookies.get(session_cookie_name)
         if not raw_token:

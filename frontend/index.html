@@ -70,10 +70,26 @@
                                 <div class="left">
                                     <div class="badge">↧</div>
                                     <div>
-                                        <div class="card-title">Подключения</div>
-                                        <div class="card-sub">Открыть меню подключений</div>
+                                        <div class="card-title">Подписка</div>
+                                        <div class="card-sub">Подключения и ссылки</div>
                                     </div>
                                 </div>
+                                <span class="chevron">›</span>
+                            </button>
+                            <button type="button" class="card home-main-btn" data-screen="screen-pay">
+                                <div class="left"><div class="badge">₽</div><div><div class="card-title">Оплатить</div><div class="card-sub">Как внести платёж</div></div></div>
+                                <span class="chevron">›</span>
+                            </button>
+                            <button type="button" class="card home-main-btn" data-screen="screen-center">
+                                <div class="left"><div class="badge">✦</div><div><div class="card-title">Центр Lumica</div><div class="card-sub">Серверы, инструкции, вопросы</div></div></div>
+                                <span class="chevron">›</span>
+                            </button>
+                            <button type="button" class="card home-main-btn" data-screen="screen-support">
+                                <div class="left"><div class="badge">?</div><div><div class="card-title">Поддержка</div><div class="card-sub">Telegram и сайт поддержки</div></div></div>
+                                <span class="chevron">›</span>
+                            </button>
+                            <button type="button" class="card home-main-btn" data-screen="screen-settings">
+                                <div class="left"><div class="badge">⚙</div><div><div class="card-title">Настройки</div><div class="card-sub">Параметры интерфейса</div></div></div>
                                 <span class="chevron">›</span>
                             </button>
                             <button type="button" class="card home-main-btn" id="home-cloud-btn" data-screen="screen-cloud">
@@ -175,6 +191,7 @@
                                         <button type="button" class="work-menu-btn" data-work-nav="work-system-settings-page">Системные настройки</button>
                                         <button type="button" class="work-menu-btn" data-work-nav="work-panels-page">Сервера</button>
                                         <button type="button" class="work-menu-btn" data-work-nav="work-sub-settings-page">Настройки подписки</button>
+                                        <button type="button" class="work-menu-btn" data-screen="screen-support">Сайт поддержки</button>
                                     </div>
                                 </section>
                             </div>
@@ -974,10 +991,10 @@
                             <span class="chevron">›</span>
                         </button>
 
-                        <div class="card support-card">
-                            <div class="card-title">Поддержка</div>
-                            <div class="card-sub">Задайте вопрос в чате</div>
-                        </div>
+                        <button type="button" class="card home-main-btn" data-screen="screen-support">
+                            <div class="left"><div class="badge">?</div><div><div class="card-title">Поддержка</div><div class="card-sub">Telegram и сайт поддержки</div></div></div>
+                            <span class="chevron">›</span>
+                        </button>
                     </div>
 
                     <div id="screen-subscription" class="screen hidden">
@@ -1004,6 +1021,39 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
+                    <div id="screen-pay" class="screen hidden">
+                        <div class="card"><div>
+                            <div class="card-title">Оплата</div>
+                            <div class="card-sub">Оплата проходит в чате с ботом: откройте меню, нажмите «Оплатить» и пришлите чек.</div>
+                        </div></div>
+                        <button type="button" class="work-btn work-btn-primary" id="pay-open-bot">Вернуться в чат</button>
+                    </div>
+                    <div id="screen-center" class="screen hidden">
+                        <div class="card"><div>
+                            <div class="card-title">Статус серверов</div>
+                            <div class="card-sub support-pre" id="center-status">Проверка...</div>
+                        </div></div>
+                        <div class="card"><div>
+                            <div class="card-title">Как подключиться</div>
+                            <div class="card-sub">Откройте «Подписка», скопируйте ссылку и добавьте её в VPN-приложение (Incy или Happ).</div>
+                        </div></div>
+                        <div class="card"><div>
+                            <div class="card-title">VPN не подключается</div>
+                            <div class="card-sub">Обновите подписку в приложении и смените сервер. Не помогло — напишите в поддержку, приложите скриншот.</div>
+                        </div></div>
+                    </div>
+                    <div id="screen-support" class="screen hidden">
+                        <button type="button" class="work-btn" id="support-telegram">Написать в Telegram</button>
+                        <button type="button" class="work-btn work-btn-primary" id="support-site">Открыть сайт поддержки</button>
+                        <div class="card"><div>
+                            <div class="card-title">Вход на сайт</div>
+                            <div class="card-sub">Support ID: <b id="support-id">—</b></div>
+                            <div class="card-sub support-key hidden" id="support-key-row">Support Key: <b id="support-key"></b></div>
+                            <div class="card-sub" id="support-note">Ключ показывается только один раз. Сохраните его вне Telegram.</div>
+                        </div></div>
+                        <button type="button" class="work-btn hidden" id="support-copy">Скопировать ID и ключ</button>
+                        <button type="button" class="work-btn" id="support-rotate">Создать ключ</button>
                     </div>
                     <div id="screen-settings" class="screen hidden">
                         <div class="card">
@@ -1318,6 +1368,7 @@
     </div>
 
     <script src="static/assets/js/app.js"></script>
+    <script src="static/assets/js/support.js"></script>
 </body>
 </html>
 

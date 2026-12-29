@@ -112,6 +112,23 @@ to also restore the latest `database/backups/*`), state of the last operation:
 Invariant: none of the other layers duplicate update logic - they all call
 `UpdateManager`, so behaviour is identical everywhere.
 
+## Web support
+
+Site: `frontend/support/`; API: `api/routes/support_*.py`; logic: `services/support/`.
+Without `SUPPORT_WEB_URL` it is served at `/support`; with it, also at `/` of that host.
+
+`.env` (put HTTPS reverse proxy in front and pass the `Host` header):
+
+- `SUPPORT_WEB_URL=https://support.example.com`
+- `SUPPORT_TRUSTED_PROXY_HOPS=1` - required behind a proxy, or all visitors share one rate limit
+- `TELEGRAM_OIDC_CLIENT_ID`, `TELEGRAM_OIDC_CLIENT_SECRET` - BotFather, Login Widget;
+  register `<SUPPORT_WEB_URL>/auth/telegram/callback` as an allowed URL
+- `PANEL_SECRET_KEY` - required to store admin TOTP secrets
+- optional `SUPPORT_SMTP_HOST/PORT/USER/PASSWORD/FROM` - mail guests about replies
+
+Admin TOTP: set up after Telegram login, or `python scripts/support_mfa.py <telegram_id> [--reset]`.
+Attachments live in `database/support_uploads/` (not part of the pre-update DB backup).
+
 ## Migration note
 
 Primary code now lives under `src/lumica/*`.

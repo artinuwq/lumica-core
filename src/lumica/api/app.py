@@ -55,6 +55,10 @@ from lumica.services.panels import PanelRegistry, extract_clients_from_panel_inb
 from lumica.services.panels.registry import encrypt_payload
 from lumica.api.routes.devices import register_device_routes
 from lumica.api.routes.online import register_online_routes
+from lumica.api.routes.support_admin import register_support_admin_routes
+from lumica.api.routes.support_miniapp import register_support_miniapp_routes
+from lumica.api.routes.support_web import is_support_host, register_support_web_routes, support_page
+from lumica.services.support.security import RateLimiter
 from lumica.services.panels import ensure_default_groups, sync_group_members_from_inbounds
 from lumica.services.settings import (
     CLOUD_VISIBILITY_KEY,
@@ -198,6 +202,8 @@ def create_app():
 
     @app.get("/")
     def index():
+        if is_support_host():
+            return support_page()
         response = make_response(render_template("index.html"))
         response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
         response.headers["Pragma"] = "no-cache"
@@ -220,6 +226,10 @@ def create_app():
     register_group_routes(app, route_deps)
     register_device_routes(app, route_deps)
     register_online_routes(app, route_deps)
+    support_limiter = RateLimiter()
+    register_support_web_routes(app, support_limiter)
+    register_support_admin_routes(app, support_limiter)
+    register_support_miniapp_routes(app, route_deps, support_limiter)
 
     return app
 

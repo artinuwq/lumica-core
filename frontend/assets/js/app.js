@@ -583,6 +583,9 @@ const statusCard = document.getElementById("status-card");
             ["screen-profile", "Профиль"],
             ["screen-subscription", "Подписка"],
             ["screen-settings", "Настройки"],
+            ["screen-pay", "Оплата"],
+            ["screen-center", "Центр Lumica"],
+            ["screen-support", "Поддержка"],
         ]);
         const cloudAudioExtensions = new Set(["mp3", "m4a", "aac", "ogg", "opus", "wav", "flac", "alac", "wma", "amr", "mid", "midi"]);
         const cloudVideoExtensions = new Set(["mp4", "m4v", "mov", "mkv", "webm", "avi", "wmv", "flv", "mpeg", "mpg", "3gp", "ts"]);
@@ -1260,6 +1263,10 @@ const statusCard = document.getElementById("status-card");
                 switchScreen("screen-home");
                 return;
             }
+            if (["screen-pay", "screen-center", "screen-support"].includes(activeScreenId)) {
+                switchScreen(adminOnlyMode ? "screen-work" : "screen-home");
+                return;
+            }
             if (activeScreenId === "screen-settings") {
                 switchScreen("screen-profile");
                 return;
@@ -1292,7 +1299,7 @@ const statusCard = document.getElementById("status-card");
             if (activeScreenId === "screen-cloud") {
                 return true;
             }
-            if (activeScreenId === "screen-settings") {
+            if (["screen-settings", "screen-pay", "screen-center", "screen-support"].includes(activeScreenId)) {
                 return true;
             }
 
@@ -7164,7 +7171,7 @@ const statusCard = document.getElementById("status-card");
         }
 
         function switchScreen(target) {
-            if (adminOnlyMode && target !== "screen-work") {
+            if (adminOnlyMode && !["screen-work", "screen-support"].includes(target)) {
                 target = "screen-work";
             }
             const previousScreen = getActiveScreenId();

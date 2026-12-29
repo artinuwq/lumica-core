@@ -3084,3 +3084,6 @@ body.hide-identifiers #work-client-identity-telegram-id,
 body.hide-identifiers #work-pending-telegram-id {
     -webkit-text-security: disc;
 }
+
+.support-pre { white-space: pre-line; }
+.support-key b, #support-id { user-select: text; }

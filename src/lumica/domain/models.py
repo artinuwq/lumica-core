@@ -689,3 +689,97 @@ class DeviceSplit(Base):
     fingerprint_b = Column(String(64), nullable=False)
 
 
+# ------------------------------------------------------------------ веб-поддержка
+
+class SupportCredential(Base, TimestampMixin):
+    __tablename__ = "support_credentials"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
+    support_id = Column(String, nullable=False, unique=True)
+    key_hash = Column(String, nullable=False)  # Argon2id
+
+
+class WebSession(Base, TimestampMixin):
+    """Сессия сайта поддержки. Отдельна от AuthSession и не даёт доступа к API Mini App."""
+    __tablename__ = "web_sessions"
+
+    id = Column(Integer, primary_key=True)
+    token_hash = Column(String, nullable=False, unique=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    guest_ticket_id = Column(Integer, ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=True)
+    method = Column(String, nullable=False)  # telegram | support_key | claim | guest
+    mfa_at = Column(DateTime(timezone=True), nullable=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+
+
+class SupportTicket(Base, TimestampMixin):
+    __tablename__ = "support_tickets"
+    __table_args__ = (Index("ix_support_tickets_user", "user_id"), Index("ix_support_tickets_status", "status"))
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    subject = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="open")
+    priority = Column(String, nullable=False, default="normal")
+    is_guest = Column(Boolean, nullable=False, default=False, server_default=text("0"))
+    guest_name = Column(String, nullable=True)
+    guest_email = Column(String, nullable=True)
+    guest_telegram = Column(String, nullable=True)  # только для поиска, владение не подтверждает
+    device = Column(String, nullable=True)
+    guest_code_hash = Column(String, nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False)
+
+
+class SupportMessage(Base, TimestampMixin):
+    __tablename__ = "support_messages"
+    __table_args__ = (Index("ix_support_messages_ticket", "ticket_id"),)
+
+    id = Column(Integer, primary_key=True)
+    ticket_id = Column(Integer, ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=False)
+    author_type = Column(String, nullable=False)  # user | guest | admin
+    author_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    body = Column(Text, nullable=False)
+
+
+class SupportAttachment(Base, TimestampMixin):
+    __tablename__ = "support_attachments"
+
+    id = Column(Integer, primary_key=True)
+    message_id = Column(Integer, ForeignKey("support_messages.id", ondelete="CASCADE"), nullable=False)
+    filename = Column(String, nullable=False)
+    content_type = Column(String, nullable=False)
+    size = Column(Integer, nullable=False)
+    storage_name = Column(String, nullable=False)
+
+
+class AdminMfa(Base, TimestampMixin):
+    __tablename__ = "admin_mfa"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, unique=True)
+    secret_enc = Column(String, nullable=False)
+    confirmed = Column(Boolean, nullable=False, default=False, server_default=text("0"))
+    last_step = Column(Integer, nullable=False, default=0, server_default=text("0"))
+
+
+class AccountClaim(Base, TimestampMixin):
+    """Одноразовый код: владелец старой подписки получает доступ после ручной проверки."""
+    __tablename__ = "account_claims"
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    code_hash = Column(String, nullable=False, unique=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    used_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class AdminAuditLog(Base, TimestampMixin):
+    __tablename__ = "admin_audit_log"
+
+    id = Column(Integer, primary_key=True)
+    actor_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    action = Column(String, nullable=False)
+    target = Column(String, nullable=True)
+    details = Column(JSON, nullable=True)
+    ip = Column(String, nullable=True)
