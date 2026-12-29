@@ -3,8 +3,9 @@
 Сырые записи (DeviceRecord) - что пришло от панели или в мультиподписку. Устройство
 (Device) объединяет записи одного пользователя:
   * один отпечаток HWID - всегда одно устройство;
-  * разные приложения - только если совпали модель и версия ОС, кандидат ровно один
-    с каждой стороны и был общий внешний IP в пределах суток.
+  * разные приложения - только если совпали модель и версия ОС и кандидат ровно один
+    с каждой стороны. Если внешний IP известен у обоих, он должен совпасть в пределах
+    суток; панель IP не отдаёт, тогда достаточно пересечения по времени активности.
 Ручное разделение запоминается (DeviceSplit) и автоматикой не отменяется."""
 
 from __future__ import annotations
@@ -73,9 +74,18 @@ def upsert_record(db, *, user_id: int, source: str, hwid_fingerprint: str, user_
     return row
 
 
+def model_name(value: str | None) -> str:
+    """Некоторые приложения повторяют производителя: «TECNO TECNO KJ7» -> «TECNO KJ7»."""
+    words: list[str] = []
+    for word in str(value or "").split():
+        if not words or words[-1].lower() != word.lower():
+            words.append(word)
+    return " ".join(words)
+
+
 def _signature(records) -> tuple[str, str, str] | None:
     latest = max(records, key=lambda r: r.last_seen)
-    model = (latest.device_model or "").strip().lower()
+    model = model_name(latest.device_model).lower()
     version = (latest.os_version or "").strip().lower()
     if model in _GENERIC_MODELS or model.startswith(("windows", "linux")) or not version:
         return None
@@ -90,6 +100,14 @@ def _shared_ip(first, second) -> bool:
                 if other is not None and abs(seen - other) <= IP_WINDOW_MS:
                     return True
     return False
+
+
+def _same_place_or_time(first, second) -> bool:
+    if any(r.ips for r in first) and any(r.ips for r in second):
+        return _shared_ip(first, second)
+    started = max(min(r.first_seen for r in first), min(r.first_seen for r in second))
+    ended = min(max(r.last_seen for r in first), max(r.last_seen for r in second))
+    return started - ended <= IP_WINDOW_MS
 
 
 def _by_device(db, user_id: int) -> dict[int, list[DeviceRecord]]:
@@ -143,7 +161,7 @@ def regroup(db, user_id: int) -> None:
         if len(candidates[a]) != 1:
             continue
         b = candidates[a][0]
-        if b <= a or candidates[b] != [a] or not _shared_ip(groups[a], groups[b]):
+        if b <= a or candidates[b] != [a] or not _same_place_or_time(groups[a], groups[b]):
             continue
         if any(tuple(sorted((x.fingerprint, y.fingerprint))) in splits
                for x in groups[a] for y in groups[b]):
@@ -193,6 +211,43 @@ def split(db, device_id: int) -> None:
             if row.fingerprint == hwid_print:
                 row.device_id = fresh.id
     db.flush()
+
+
+def remove_records(db, records: list[DeviceRecord], purge) -> list[str]:
+    """Удаляет сырые записи до следующего появления устройства.
+
+    purge(record) убирает устройство из панели. Если он не смог, запись остаётся,
+    а причина возвращается в списке ошибок. Ручные разделения (DeviceSplit) сохраняются."""
+    removable: list[DeviceRecord] = []
+    errors: list[str] = []
+    # сначала все походы в панели, потом запись в БД: не держим её занятой во время сети
+    for row in records:
+        try:
+            if row.source != BULK_SOURCE:
+                purge(row)
+            removable.append(row)
+        except DeviceError as exc:
+            errors.append(str(exc))
+    if removable:
+        user_id = removable[0].user_id
+        for row in removable:
+            db.delete(row)
+        db.flush()
+        _rebuild(db, user_id)
+    return list(dict.fromkeys(errors))
+
+
+def _rebuild(db, user_id: int) -> None:
+    """Убирает опустевшие устройства и заново ищет пары для объединения."""
+    groups = _by_device(db, user_id)
+    for device in db.query(Device).filter(Device.user_id == user_id).all():
+        prints = {r.fingerprint for r in groups.get(device.id, [])}
+        if not prints:
+            db.delete(device)
+        elif len(prints) < 2:
+            device.auto_merged = False
+    db.flush()
+    regroup(db, user_id)
 
 
 def record_bulk_request(db, user_id: int, headers, remote_addr: str | None) -> bool:

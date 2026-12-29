@@ -3553,10 +3553,14 @@ const statusCard = document.getElementById("status-card");
         };
 
         let onlineUserIds = new Set();
+        let onlineLastSeen = {};
         let onlineRequestRunning = false;
 
-        function paintOnlineDot(dot, online) {
-            const label = online ? "В сети" : "Не в сети";
+        function paintOnlineDot(dot, userId) {
+            const online = onlineUserIds.has(userId);
+            const seen = onlineLastSeen[userId];
+            const label = online ? "В сети"
+                : seen ? `Не в сети. Был в сети: ${new Date(seen).toLocaleString("ru-RU")}` : "Не в сети";
             dot.classList.toggle("online", online);
             dot.title = label;
             dot.setAttribute("aria-label", label);
@@ -3570,9 +3574,10 @@ const statusCard = document.getElementById("status-card");
                 const payload = await fetchJson("/api/admin/online", true);
                 if (!payload) return;
                 onlineUserIds = new Set(payload.user_ids || []);
+                onlineLastSeen = payload.last_seen || {};
                 workClientCardsEl.querySelectorAll(".work-client-card").forEach((card) => {
                     const dot = card.querySelector(".work-online-dot");
-                    if (dot) paintOnlineDot(dot, onlineUserIds.has(Number(card.dataset.userId)));
+                    if (dot) paintOnlineDot(dot, Number(card.dataset.userId));
                 });
             } catch (err) {
                 console.error("load online error:", err);
@@ -3613,7 +3618,7 @@ const statusCard = document.getElementById("status-card");
             const dot = document.createElement("span");
             dot.className = "work-online-dot";
             dot.setAttribute("role", "img");
-            paintOnlineDot(dot, onlineUserIds.has(user.id));
+            paintOnlineDot(dot, Number(user.id));
             marks.appendChild(dot);   // всегда последней - самое правое место
             head.appendChild(marks);
 
@@ -7008,12 +7013,44 @@ const statusCard = document.getElementById("status-card");
             }
         }
 
+        async function confirmDevices(title, text, okLabel, variant = "primary") {
+            const choice = await askCenterModal({
+                title,
+                text,
+                rows: [[{ id: "cancel", label: "Отмена" }, { id: "ok", label: okLabel, variant }]],
+            });
+            return choice === "ok";
+        }
+
+        async function removeDevice(row, raw) {
+            const name = row.model || "Неизвестное устройство";
+            const userId = workState.selectedUserId;
+            if (!await confirmDevices(
+                raw ? "Удалить запись?" : "Удалить устройство?",
+                raw ? `«${name}» (${row.server}). Запись вернётся, когда устройство появится снова.`
+                    : `«${name}» вернётся в список, когда появится снова.`,
+                "Удалить", "danger")) return;
+            if (!raw && row.record_count > 1 && !await confirmDevices(
+                "Вы хотите удалить все устройства?",
+                `Будут удалены все связанные записи: ${row.record_count}.`,
+                "Удалить все", "danger")) return;
+            try {
+                await withToast(
+                    "Удаляем устройство…",
+                    raw ? `Запись «${name}» удалена` : `Устройство «${name}» удалено`,
+                    () => deleteJson(`/api/admin/devices/${raw ? "records/" : ""}${Number(row.id)}`));
+            } catch (_err) {
+                // причину покажет уведомление; список всё равно обновляем - часть могла удалиться
+            }
+            if (workState.selectedUserId === userId) await loadDevices();
+        }
+
         function renderDevices() {
             const { raw, merging, selected } = devicesState;
-            devicesRawBtnEl.textContent = raw ? "Объединённые" : "Сырые данные";
+            devicesRawBtnEl.textContent = raw ? "📱 Объединённые" : "🧾 Сырые данные";
             devicesMergeBtnEl.classList.toggle("hidden", raw);
-            devicesMergeBtnEl.textContent = !merging ? "Объединить"
-                : selected.size > 1 ? `Объединить выбранные: ${selected.size}` : "Отмена";
+            devicesMergeBtnEl.textContent = !merging ? "🔗 Объединить"
+                : selected.size > 1 ? `🔗 Объединить: ${selected.size}` : "✖️ Отмена";
             const rows = raw ? devicesState.records : devicesState.devices;
             devicesListEl.innerHTML = "";
             const line = (parent, className, text) => {
@@ -7046,12 +7083,21 @@ const statusCard = document.getElementById("status-card");
                     btn.type = "button";
                     btn.className = "work-btn work-btn-center";
                     btn.textContent = "Разделить";
-                    btn.addEventListener("click", () => {
-                        if (window.confirm("Разделить на отдельные устройства?")) {
+                    btn.addEventListener("click", async () => {
+                        if (await confirmDevices("Разделить устройство?",
+                            "Записи станут отдельными устройствами.", "Разделить")) {
                             changeDevices(`/api/admin/devices/${row.id}/split`);
                         }
                     });
                     item.appendChild(btn);
+                }
+                if (raw || !merging) {
+                    const removeBtn = document.createElement("button");
+                    removeBtn.type = "button";
+                    removeBtn.className = "work-btn work-btn-center";
+                    removeBtn.textContent = "Удалить";
+                    removeBtn.addEventListener("click", () => removeDevice(row, raw));
+                    item.appendChild(removeBtn);
                 }
                 devicesListEl.appendChild(item);
             });
@@ -7063,10 +7109,11 @@ const statusCard = document.getElementById("status-card");
             devicesState.selected.clear();
             renderDevices();
         });
-        devicesMergeBtnEl?.addEventListener("click", () => {
+        devicesMergeBtnEl?.addEventListener("click", async () => {
             if (devicesState.merging && devicesState.selected.size > 1) {
-                if (window.confirm("Объединить выбранные устройства?")) {
-                    changeDevices("/api/admin/devices/merge", { device_ids: [...devicesState.selected] });
+                const ids = [...devicesState.selected];
+                if (await confirmDevices("Объединить устройства?", `Выбрано: ${ids.length}.`, "Объединить")) {
+                    changeDevices("/api/admin/devices/merge", { device_ids: ids });
                 }
                 return;
             }

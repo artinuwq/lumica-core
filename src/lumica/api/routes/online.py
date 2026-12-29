@@ -17,4 +17,5 @@ def register_online_routes(app, deps):
         _, err = auth_context(require_role="admin")
         if err:
             return err
-        return jsonify({"ok": True, "user_ids": cache.user_ids(session_factory)})
+        user_ids, last_seen = cache.status(session_factory)
+        return jsonify({"ok": True, "user_ids": user_ids, "last_seen": last_seen})

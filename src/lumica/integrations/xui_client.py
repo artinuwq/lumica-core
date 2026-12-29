@@ -400,7 +400,7 @@ class XUIClient:
         body: dict[str, Any] | None = None,
         timeout: int = 10,
     ) -> Any:
-        """GET/POST запрос к Clients API (/panel/api/clients/*).
+        """GET/POST/DELETE запрос к Clients API (/panel/api/clients/*).
 
         Итерирует по префиксам (секретный webBasePath через
         _candidate_prefixes), проверяет HTTP-статус и поле success.
@@ -422,6 +422,8 @@ class XUIClient:
                 try:
                     if method.upper() == "POST":
                         response = self.session.post(url, json=body or {}, timeout=timeout)
+                    elif method.upper() == "DELETE":
+                        response = self.session.delete(url, timeout=timeout)
                     else:
                         response = self.session.get(url, timeout=timeout)
                 except requests.RequestException as exc:
@@ -465,6 +467,17 @@ class XUIClient:
         name = quote(email, safe="")
         suffixes = [f"/panel/api/clients/hwids/{name}", f"/api/clients/hwids/{name}", f"/clients/hwids/{name}"]
         return self._clients_request("POST", suffixes)
+
+    def delete_client_hwid(self, email: str, hwid_id: int) -> Any:
+        """Удаляет одно устройство подписки. hwid_id - поле id из списка устройств."""
+        tail = f"{quote(email, safe='')}/{int(hwid_id)}"
+        suffixes = [f"/panel/api/clients/hwids/{tail}", f"/api/clients/hwids/{tail}", f"/clients/hwids/{tail}"]
+        return self._clients_request("DELETE", suffixes)
+
+    def clients_last_online(self) -> Any:
+        """{email: время последнего подключения в мс}. Ручка у панели именно POST."""
+        return self._clients_request("POST", [
+            "/panel/api/clients/lastOnline", "/panel/api/inbounds/lastOnline", "/clients/lastOnline"])
 
     def clients_list_paged(self, **params: Any) -> Any:
         clean = {k: v for k, v in params.items() if v not in (None, "")}

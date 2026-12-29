@@ -5,12 +5,14 @@ from __future__ import annotations
 from flask import jsonify, request
 
 from lumica.domain.models import Device, DeviceRecord, Panel, User
+from lumica.jobs.device_sync import purge_panel_hwid
 from lumica.services import devices as device_service
 
 
 def register_device_routes(app, deps):
     session_factory = deps["SessionLocal"]
     auth_context = deps["_auth_context"]
+    registry = deps["panel_registry"]
 
     def _load(db, user_id):
         users = {u.id: str(u.name or u.username or f"#{u.id}") for u in db.query(User)}
@@ -26,7 +28,7 @@ def register_device_routes(app, deps):
             "user_name": users.get(row.user_id, f"#{row.user_id}"),
             "server": servers.get(row.source, row.source), "fingerprint": row.fingerprint,
             "app": row.app, "user_agent": row.user_agent, "os": row.device_os,
-            "os_version": row.os_version, "model": row.device_model,
+            "os_version": row.os_version, "model": device_service.model_name(row.device_model),
             "first_seen": row.first_seen, "last_seen": row.last_seen,
         }
 
@@ -84,3 +86,26 @@ def register_device_routes(app, deps):
     @app.post("/api/admin/devices/<int:device_id>/split")
     def admin_devices_split(device_id: int):
         return _change(lambda db: device_service.split(db, device_id))
+
+    def _remove(*criteria):
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        with session_factory() as db:
+            records = db.query(DeviceRecord).filter(*criteria).all()
+            if not records:
+                return jsonify({"ok": False, "error": "устройство не найдено"}), 404
+            errors = device_service.remove_records(
+                db, records, lambda row: purge_panel_hwid(db, registry, row))
+            db.commit()  # то, что удалилось, остаётся удалённым даже при ошибке другой панели
+        if errors:
+            return jsonify({"ok": False, "error": "Удалено не всё. " + "; ".join(errors)}), 502
+        return jsonify({"ok": True})
+
+    @app.delete("/api/admin/devices/<int:device_id>")
+    def admin_devices_delete(device_id: int):
+        return _remove(DeviceRecord.device_id == device_id)
+
+    @app.delete("/api/admin/devices/records/<int:record_id>")
+    def admin_devices_record_delete(record_id: int):
+        return _remove(DeviceRecord.id == record_id)
