@@ -184,6 +184,14 @@
         await publicRequest("/api/web/mfa/passkey/auth/verify", "POST", { credential: credentialToJSON(credential) });
     }
 
+    async function loginWithPasskey() {
+        requirePasskeySupport();
+        const data = await publicRequest("/api/web/login/passkey/options", "POST", {});
+        const credential = await navigator.credentials.get({ publicKey: decodePublicKeyOptions(data.options) });
+        if (!credential) throw new Error("Вход отменён");
+        await publicRequest("/api/web/login/passkey/verify", "POST", { credential: credentialToJSON(credential) });
+    }
+
     function showAuth(html) {
         appView.hidden = true;
         authView.hidden = false;
@@ -232,6 +240,8 @@
             <p>Войдите через Telegram или используйте персональные Support ID и Support Key.</p>
             ${error ? `<p class="auth-error">${esc(error)}</p>` : ""}
             ${data.telegram_login ? '<a class="button primary full" href="/auth/telegram/start">Продолжить через Telegram</a>' : '<div class="notice warning">Telegram Login пока не настроен на сервере.</div>'}
+            <button class="button secondary full mt-12" type="button" data-action="login-passkey">Войти по Passkey</button>
+            <p class="auth-error" id="passkey-login-error"></p>
             <div class="auth-separator">или через Support ID</div>
             <form class="auth-form" id="web-login-form">
                 <label class="form-field"><span class="field-label">Support ID</span><input class="field" name="support_id" autocomplete="username" required placeholder="Ваш логин"></label>
@@ -704,6 +714,16 @@
             if (!confirm("Вернуть автоматический выбор серверов для пользователя?")) return;
             await request(`/api/admin/clients/${id}`, { method: "PATCH", body: { server_order: null } });
             toast("Включён автоматический выбор серверов"); await pageUserDetail(id);
+        } else if (action === "login-passkey") {
+            element.disabled = true;
+            try {
+                await loginWithPasskey();
+                await loadSession();
+            } catch (error) {
+                const target = $("#passkey-login-error");
+                if (target) target.textContent = error.name === "NotAllowedError" ? "Вход отменён или на устройстве нет подходящего Passkey" : error.message;
+                element.disabled = false;
+            }
         } else if (action === "mfa-passkey") {
             element.disabled = true;
             try {

@@ -290,6 +290,25 @@ def test_admin_passkey_can_replace_totp_prompt_and_cannot_lock_out_admin(app, mo
     assert deleted.status_code == 409
 
 
+def test_admin_can_sign_in_with_passkey_without_session(app, monkeypatch):
+    from lumica.domain.models import AdminPasskey
+
+    _install_fake_webauthn(monkeypatch)
+    user_id, _, _ = make_user("admin")
+    with SessionLocal() as db:
+        db.add(AdminPasskey(user_id=user_id, credential_id="bG9naW4ta2V5", public_key="cHVi",
+                            sign_count=0, transports=[], backed_up=False, name="PC"))
+        db.commit()
+    client = app.test_client()
+    headers = {"X-Requested-With": "lumica-support"}
+    body = {"credential": {"id": "bG9naW4ta2V5", "type": "public-key", "response": {}}}
+    assert client.post("/api/web/login/passkey/options", json={}, headers=headers).status_code == 200
+    done = client.post("/api/web/login/passkey/verify", json=body, headers=headers)
+    assert done.status_code == 200, done.json
+    assert client.get("/api/web/session").json["mfa"]["passed"] is True
+    assert client.post("/api/web/login/passkey/verify", json=body, headers=headers).status_code == 400
+
+
 def test_totp_remains_valid_backup_and_allows_adding_passkey(app, monkeypatch):
     from lumica.domain.models import AdminPasskey
 

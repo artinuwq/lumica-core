@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hmac
+import secrets
 import logging
 import os
 from datetime import timedelta
@@ -11,9 +12,9 @@ from pathlib import Path
 
 from flask import Blueprint, g, jsonify, make_response, redirect, request, send_file
 
-from lumica.domain.models import AdminPasskey, SupportAttachment, SupportCredential, SupportMessage, SupportTicket, User
+from lumica.domain.models import AdminPasskey, SupportAttachment, SupportCredential, SupportMessage, SupportTicket, User, WebSession
 from lumica.infra.db import SessionLocal
-from lumica.services.support import identity, oidc, security, tickets
+from lumica.services.support import identity, passkeys, oidc, security, tickets
 
 log = logging.getLogger(__name__)
 COOKIE = "lumica_web"
@@ -37,6 +38,9 @@ def client_ip() -> str:
 
 def _cookie_secure() -> bool:
     return os.getenv("COOKIE_SECURE", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+PASSKEY_COOKIE = "lumica_passkey"
+PASSKEY_LOGIN_TTL = timedelta(minutes=5)
 
 
 def set_cookie(response, name: str, value: str, max_age: int) -> None:
@@ -118,6 +122,10 @@ def register_support_web_routes(app, limiter: security.RateLimiter) -> None:
 
     def signed_in(db, user: User, method: str, extra: dict | None = None):
         token = identity.create_session(db, method=method, user_id=user.id)
+        if method == "passkey":
+            # Passkey с проверкой пользователя (PIN/биометрия) заменяет и вход, и MFA.
+            db.flush()
+            identity.find_session(db, token).mfa_at = identity.utcnow()
         db.commit()
         response = jsonify({"ok": True, "redirect": "/admin" if identity.is_admin(user) else "/tickets",
                             **(extra or {})})
@@ -191,6 +199,72 @@ def register_support_web_routes(app, limiter: security.RateLimiter) -> None:
         if user is None:
             return fail("Неверный Support ID или Support Key", 401)
         return signed_in(db, user, "support_key")
+
+    # Вход по Passkey без предварительной сессии: ключ сам определяет администратора.
+    # Challenge лежит в служебной WebSession без пользователя (find_session такие не принимает).
+    @bp.post("/api/web/login/passkey/options")
+    @api(limiter, auth="public")
+    def passkey_login_options(db):
+        if not limiter.allow(f"passkey-login:{client_ip()}", 10, 300):
+            return fail("Слишком много попыток. Подождите 5 минут", 429)
+        try:
+            options, challenge, _, _ = passkeys.authentication_options(credential_ids=[])
+        except passkeys.PasskeyError as exc:
+            return fail(str(exc), 503)
+        token = secrets.token_urlsafe(32)
+        now = identity.utcnow()
+        db.query(WebSession).filter(WebSession.expires_at < now).delete()
+        db.add(WebSession(
+            token_hash=security.token_digest(token, "web"), method="passkey_login",
+            webauthn_challenge=challenge, webauthn_purpose="login",
+            webauthn_expires_at=now + PASSKEY_LOGIN_TTL, expires_at=now + PASSKEY_LOGIN_TTL,
+        ))
+        db.commit()
+        response = jsonify({"ok": True, "options": options})
+        set_cookie(response, PASSKEY_COOKIE, token, int(PASSKEY_LOGIN_TTL.total_seconds()))
+        return response
+
+    @bp.post("/api/web/login/passkey/verify")
+    @api(limiter, auth="public")
+    def passkey_login_verify(db):
+        if not limiter.allow(f"passkey-login-verify:{client_ip()}", 10, 300):
+            return fail("Слишком много попыток. Подождите 5 минут", 429)
+        token = request.cookies.get(PASSKEY_COOKIE, "")
+        row = db.query(WebSession).filter_by(
+            token_hash=security.token_digest(token, "web"), webauthn_purpose="login",
+        ).first() if token else None
+        if row is None or identity.as_utc(row.webauthn_expires_at) < identity.utcnow():
+            return fail("Запрос входа истёк. Начните заново", 400)
+        challenge = row.webauthn_challenge
+        # Атомарно сжигаем challenge до проверки: повторная отправка не пройдёт.
+        burned = db.query(WebSession).filter_by(id=row.id).delete()
+        db.commit()
+        if burned != 1:
+            return fail("Запрос входа истёк. Начните заново", 400)
+        body = request.get_json(silent=True)
+        credential = body.get("credential") if isinstance(body, dict) else None
+        if not isinstance(credential, dict) or credential.get("type") != "public-key":
+            return fail("Некорректный ответ Passkey", 400)
+        credential_id = str(credential.get("id") or "")[:1025]
+        key = db.query(AdminPasskey).filter_by(credential_id=credential_id).first()
+        user = db.get(User, key.user_id) if key else None
+        if user is None or not identity.is_admin(user):
+            return fail("Этот Passkey не подходит для входа", 401)
+        try:
+            rp_id, origin = passkeys.relying_party()
+            verified = passkeys.verify_authentication(
+                credential=credential, expected_challenge=challenge, rp_id=rp_id, origin=origin,
+                public_key=key.public_key, sign_count=key.sign_count,
+            )
+        except Exception:
+            log.warning("passkey login failed", exc_info=True)
+            return fail("Passkey не прошёл проверку", 401)
+        key.sign_count = int(verified.new_sign_count or 0)
+        key.last_used_at = identity.utcnow()
+        identity.audit(db, user.id, "admin.passkey_login", key.name, client_ip())
+        response = signed_in(db, user, "passkey")
+        response.delete_cookie(PASSKEY_COOKIE, path="/")
+        return response
 
     @bp.post("/api/web/claim")
     @api(limiter, auth="public")
