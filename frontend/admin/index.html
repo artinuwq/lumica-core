@@ -6,8 +6,8 @@
     <meta name="color-scheme" content="dark">
     <title>Lumica — Admin</title>
     <link rel="stylesheet" href="/static/assets/css/lumica-theme.css">
-    <link rel="stylesheet" href="/static/admin/admin.css?v=blue-1">
-    <script defer src="/static/admin/admin.js?v=fast-1"></script>
+    <link rel="stylesheet" href="/static/admin/admin.css?v=nav-1">
+    <script defer src="/static/admin/admin.js?v=nav-1"></script>
 </head>
 <body>
     <div id="auth-view" class="auth-view" hidden></div>
@@ -17,24 +17,21 @@
                 <span class="brand-mark">✦</span>
                 <span class="brand-word">lumica<span>Infrastructure Control Center</span></span>
             </a>
-                        <nav class="primary-nav" aria-label="Основная навигация">
-                <button class="nav-item" data-route="admin/overview"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg><span>Главная</span></button>
-                <button class="nav-item" data-route="users"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-7 7-7s7 3 7 7M16 4a4 4 0 010 7M18 14c3 1 4 3 4 7"/></svg><span>Пользователи</span><span class="nav-count" id="nav-users-count"></span></button>
-                <button class="nav-item" data-route="admin/finance" data-nav-parent="admin"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z"/></svg><span>Админ</span></button>
-                <div class="nav-subitems" aria-label="Разделы администратора">
-                    <button class="nav-item nav-subitem" data-route="admin/applications"><span class="nav-icon">▤</span><span>Заявки</span><span class="nav-count" id="nav-applications-count"></span></button>
-                    <button class="nav-item nav-subitem" data-route="admin/finance"><span class="nav-icon">↗</span><span>Финансы</span></button>
-                    <button class="nav-item nav-subitem" data-route="admin/notifications"><span class="nav-icon">◌</span><span>Уведомления</span></button>
-                </div>
-                <button class="nav-item" data-route="servers"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg><span>Сервера</span></button>
-                <button class="nav-item" data-route="settings"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Настройки</span></button>
+                        <button class="sidebar-toggle" id="sidebar-toggle" type="button" title="Свернуть или развернуть меню" aria-label="Свернуть или развернуть меню">☰</button>
+            <nav class="primary-nav" aria-label="Основная навигация">
+                <button class="nav-item" data-route="admin/overview" title="Главная"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg><span>Главная</span></button>
+                <button class="nav-item" data-route="users" title="Пользователи"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 100-8 4 4 0 000 8zM2 21c0-4 3-7 7-7s7 3 7 7M16 4a4 4 0 010 7M18 14c3 1 4 3 4 7"/></svg><span>Пользователи</span><span class="nav-count" id="nav-users-count"></span></button>
+                <button class="nav-item" data-route="admin/applications" title="Заявки"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM9 8h6M9 12h6M9 16h3"/></svg><span>Заявки</span><span class="nav-count" id="nav-applications-count"></span></button>
+                <button class="nav-item" data-route="admin/finance" title="Финансы"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M3 20h18"/></svg><span>Финансы</span></button>
+                <button class="nav-item" data-route="admin/notifications" title="Уведомления"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg><span>Уведомления</span></button>
+                <button class="nav-item" data-route="servers" title="Сервера"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01"/></svg><span>Сервера</span></button>
+                <button class="nav-item" data-route="settings" title="Настройки"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9a3 3 0 100 6 3 3 0 000-6zM12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/></svg><span>Настройки</span></button>
             </nav>
             <div class="sidebar-bottom">
                 <div class="connection-card">
                     <span class="connection-dot" id="connection-dot"></span>
-                    <div><strong id="connection-label">Проверяем соединение</strong><small id="connection-time">—</small></div>
+                    <div><strong id="connection-label">Проверяем статус</strong><small id="connection-time">—</small></div>
                 </div>
-                <div class="support-link">Отдельная веб-версия · Lumica</div>
             </div>
         </aside>
 

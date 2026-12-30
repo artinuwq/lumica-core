@@ -220,9 +220,7 @@
             appView.hidden = false;
             $("#profile-name").textContent = data.user.name || "Администратор";
             $("#profile-avatar").textContent = (data.user.name || "L").trim().charAt(0).toUpperCase();
-            $("#connection-label").textContent = "Сессия защищена";
-            $("#connection-dot").className = "connection-dot good";
-            $("#connection-time").textContent = "MFA подтверждена";
+            updateHealth();
             const hash = location.hash.replace(/^#\/?/, "");
             if (hash) state.route = hash;
             await renderRoute();
@@ -296,9 +294,73 @@
     function soonButton(label) {
         return `<span class="soon-inline" tabindex="0" data-tip="Это ещё не работает"><button class="button secondary" type="button" disabled>${label}</button></span>`;
     }
-    function trafficMock() {
-        return `<svg class="traffic" viewBox="0 0 600 200" preserveAspectRatio="none"><path class="grid-line" d="M0 40H600M0 90H600M0 140H600M0 190H600"/><path class="in" d="M0 150C40 135 60 175 100 130S160 140 200 100S270 120 310 80S380 100 420 70S500 20 540 75S580 70 600 60"/><path class="out" d="M0 165C40 150 60 185 100 155S160 165 200 130S270 145 310 110S380 130 420 100S500 30 540 100S580 95 600 90"/></svg>`;
+    const panelTone = (p) => p.health_status === "green" || p.ok ? "success" : p.health_status === "red" ? "danger" : "warning";
+
+    async function loadTraffic(period = state.trafficPeriod || "24h") {
+        state.trafficPeriod = period;
+        const box = $("#traffic-box");
+        if (!box) return;
+        $$("[data-period]").forEach((b) => b.classList.toggle("primary", b.dataset.period === period));
+        try {
+            const data = await request(`/api/admin/traffic?period=${period}`);
+            if (!box.isConnected || state.trafficPeriod !== period) return;
+            box.innerHTML = trafficChart(data.points || [], period);
+        } catch (error) {
+            box.innerHTML = `<div class="empty-state">${esc(error.message)}</div>`;
+        }
     }
+
+    function trafficChart(points, period) {
+        const values = points.flatMap((p) => [p.up, p.down]).filter((v) => v !== null);
+        if (!values.length) return '<div class="empty-state">Замеров за этот период пока нет</div>';
+        const max = Math.max(...values, 1);
+        const x = (i) => (i * 600 / Math.max(points.length - 1, 1)).toFixed(1);
+        const y = (v) => (195 - v / max * 185).toFixed(1);
+        // Пропуски в замерах разрывают линию; одиночный замер виден точкой.
+        const path = (key) => points.map((p, i) => {
+            if (p[key] === null) return "";
+            const start = i === 0 || points[i - 1][key] === null;
+            return `${start ? "M" : "L"}${x(i)} ${y(p[key])}${start ? "h0.1" : ""}`;
+        }).join("");
+        const mbit = (v) => `${(v * 8 / 1e6).toFixed(1)} Мбит/с`;
+        const time = (at) => new Date(at).toLocaleString("ru-RU", period === "7d" ? { day: "2-digit", month: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+        const marks = [0, 0.25, 0.5, 0.75, 1].map((f) => `<span>${time(points[Math.round(f * (points.length - 1))].at)}</span>`).join("");
+        return `<div class="traffic-legend"><span class="down">● Входящий</span><span class="up">● Исходящий</span><small>макс. ${mbit(max)}</small></div>
+            <svg class="traffic" viewBox="0 0 600 200" preserveAspectRatio="none" role="img" aria-label="График трафика"><path class="grid-line" d="M0 10H600M0 56H600M0 103H600M0 149H600M0 195H600"/><path class="in" d="${path("down")}"/><path class="out" d="${path("up")}"/></svg>
+            <div class="traffic-axis">${marks}</div>`;
+    }
+
+    // Общий статус внизу меню - по состоянию серверов из фонового мониторинга.
+    async function updateHealth() {
+        let label = "Нет данных", tone = "", note = "Серверы не добавлены";
+        try {
+            const panels = (await request("/api/admin/status?refresh=0")).panels || [];
+            const healthy = panels.filter((p) => panelTone(p) === "success").length;
+            if (panels.length) {
+                [label, tone] = healthy === panels.length ? ["Хорошо", "good"] : healthy * 2 >= panels.length ? ["Нормально", ""] : ["Плохо", "bad"];
+                note = `Серверы: ${healthy} из ${panels.length}`;
+            }
+        } catch (error) {
+            note = "Статус не получен";
+        }
+        $("#connection-label").textContent = label;
+        $("#connection-dot").className = `connection-dot ${tone}`;
+        $("#connection-time").textContent = note;
+        $(".connection-card").title = `${label}. ${note}`;
+    }
+
+    function setSidebar(collapsed) {
+        appView.classList.toggle("collapsed", collapsed);
+        $("#sidebar-toggle").setAttribute("aria-expanded", String(!collapsed));
+        try { localStorage.setItem("lumica-sidebar", collapsed ? "1" : ""); } catch (error) { /* не критично */ }
+    }
+    $("#sidebar-toggle").addEventListener("click", () => setSidebar(!appView.classList.contains("collapsed")));
+    try { setSidebar(localStorage.getItem("lumica-sidebar") === "1"); } catch (error) { /* не критично */ }
+    $("#workspace").addEventListener("click", (event) => {
+        const button = event.target.closest("[data-period]");
+        if (button) loadTraffic(button.dataset.period);
+    });
+    setInterval(() => { if (!appView.hidden && !document.hidden) updateHealth(); }, 60000);
 
     function stat(label, value, note = "", icon = "◌", tone = "purple") {
         return `<div class="stat-card stat-accent-${esc(tone)}"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div><div class="stat-foot">${esc(note)}</div><span class="stat-symbol">${icon}</span></div>`;
@@ -311,7 +373,6 @@
     function activeNav() {
         $$(".nav-item").forEach((item) => {
             let active = item.dataset.route === state.route || (state.route.startsWith("users/") && item.dataset.route === "users");
-            if (item.dataset.navParent === "admin" && state.route.startsWith("admin/")) active = true;
             if (state.route === "admin/payments" && item.dataset.route === "admin/finance") active = true;
             if (state.route === "admin/broadcasts" && item.dataset.route === "admin/notifications") active = true;
             item.classList.toggle("active", active);
@@ -320,7 +381,7 @@
 
     function titleForRoute(route) {
         const titles = {
-            users: "Пользователи", "admin/overview": "Обзор", "admin/applications": "Заявки",
+            users: "Пользователи", "admin/overview": "Главная", "admin/applications": "Заявки",
             "admin/payments": "Платежи", "admin/finance": "Финансы", "admin/notifications": "Центр событий",
             "admin/broadcasts": "Рассылки", servers: "Сервера", settings: "Настройки",
         };
@@ -376,11 +437,9 @@
         $("#nav-users-count").textContent = users.length || "";
         $("#nav-applications-count").textContent = pendingApps.length || "";
         if ($("#nav-payments-count")) $("#nav-payments-count").textContent = pendingPayments.length || "";
-        const tone = (p) => p.health_status === "green" || p.ok ? "success" : p.health_status === "red" ? "danger" : "warning";
+        const tone = panelTone;
         const healthy = panels.filter((p) => tone(p) === "success").length;
         const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}<span class="soon-inline cpu" tabindex="0" data-tip="Это ещё не работает">CPU —<i></i></span></div>`).join("");
-        const paymentRows = pendingPayments.slice(0, 5).map((p) => `<div class="data-row"><div><strong>${esc(p.payer_name || `Плательщик #${p.payer_user_id}`)}</strong><small>${money(p.amount)} · ${fmtDate(p.created_at)}</small></div><button class="button small secondary" data-route="admin/payments">Проверить</button></div>`).join("");
-        const appRows = pendingApps.slice(0, 5).map((a) => `<div class="data-row"><div><strong>${esc(a.full_name || a.name || `Заявка #${a.id}`)}</strong><small>${esc(a.username ? `@${a.username}` : `ID ${a.telegram_id || "—"}`)} · ${fmtDate(a.created_at)}</small></div><button class="button small secondary" data-route="admin/applications">Открыть</button></div>`).join("");
         const notices = ["Высокая нагрузка на сервер", "Подписка пользователя продлена", "Сервер восстановлен"].map((t) => `<div class="data-row"><strong>${t}</strong><small>—</small></div>`).join("");
         workspace.innerHTML = `
             ${pageHeader("Главная панель", "Общая информация о вашей инфраструктуре", '<button class="button secondary" data-action="refresh">↻ Обновить</button>')}
@@ -391,12 +450,13 @@
                 ${stat("Прогноз за месяц", money(summary.receipts), `Долг: ${money(summary.debt?.amount)}`, "₽", "amber")}
             </div>
             <div class="grid dash-grid section-gap">
-                ${soon(panel("График трафика", trafficMock()))}
+                ${panel("График трафика", '<div id="traffic-box"><div class="empty-state">Загрузка…</div></div>', '<div class="button-row">' + [["1h", "1ч"], ["24h", "24ч"], ["7d", "7д"]].map(([v, t]) => `<button class="button small secondary" data-period="${v}">${t}</button>`).join("") + "</div>")}
                 ${panel("Состояние серверов", `<div class="data-list">${serverRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все →</button>')}
-                ${panel("Платежи на проверке", `<div class="data-list">${paymentRows || '<div class="empty-state">Нет ожидающих платежей</div>'}</div>`, '<button class="button small ghost" data-route="admin/payments">Все →</button>')}
+                ${panel("Требуют внимания", `<div class="attention"><button type="button" data-route="admin/payments"><strong>${pendingPayments.length}</strong><span>платежей на проверке</span></button><button type="button" data-route="admin/applications"><strong>${pendingApps.length}</strong><span>новых заявок</span></button></div>`)}
                 ${soon(panel("Уведомления", `<div class="data-list">${notices}</div>`))}
-                ${panel("Новые заявки", `<div class="data-list">${appRows || '<div class="empty-state">Новых заявок нет</div>'}</div>`, '<button class="button small ghost" data-route="admin/applications">Все →</button>')}
             </div>`;
+        loadTraffic();
+        updateHealth();
     }
 
     async function pageUsers(query = "") {

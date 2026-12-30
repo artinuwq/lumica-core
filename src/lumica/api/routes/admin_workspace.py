@@ -25,6 +25,28 @@ from lumica.domain.models import (
 logger = logging.getLogger(__name__)
 
 
+TRAFFIC_PERIODS = {"1h": (timedelta(hours=1), 12), "24h": (timedelta(hours=24), 48), "7d": (timedelta(days=7), 56)}
+
+
+def bucket_traffic(rows, since, step: timedelta, count: int) -> list[dict]:
+    """Сумма по серверам средних скоростей в каждом интервале; без замеров - None (байт/с)."""
+    buckets = [{} for _ in range(count)]
+    for panel_id, at, up, down in rows:
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=timezone.utc)
+        index = min(int((at - since) / step), count - 1)
+        if index >= 0:
+            buckets[index].setdefault(panel_id, []).append((up or 0, down or 0))
+    points = []
+    for index, panels in enumerate(buckets):
+        point = {"at": (since + step * index).isoformat(), "up": None, "down": None}
+        if panels:
+            for key, column in (("up", 0), ("down", 1)):
+                point[key] = sum(sum(v[column] for v in values) / len(values) for values in panels.values())
+        points.append(point)
+    return points
+
+
 def register_admin_workspace_routes(app, deps) -> None:
     auth_context = deps["_auth_context"]
     session_factory = deps["SessionLocal"]
@@ -84,6 +106,23 @@ def register_admin_workspace_routes(app, deps) -> None:
                     "online_clients": row.online_clients,
                 } for row in rows],
             })
+
+    @app.get("/api/admin/traffic")
+    def admin_traffic():
+        _, err = auth_context(require_role="admin")
+        if err:
+            return err
+        period = request.args.get("period") or "24h"
+        if period not in TRAFFIC_PERIODS:
+            return jsonify({"ok": False, "error": "period must be 1h, 24h or 7d"}), 400
+        duration, count = TRAFFIC_PERIODS[period]
+        since = datetime.now(timezone.utc) - duration
+        with session_factory() as db:
+            rows = db.query(
+                ServerLoadSample.panel_id, ServerLoadSample.sampled_at,
+                ServerLoadSample.net_up_bps, ServerLoadSample.net_down_bps,
+            ).filter(ServerLoadSample.sampled_at >= since, ServerLoadSample.ok.is_(True)).all()
+        return jsonify({"ok": True, "points": bucket_traffic(rows, since, duration / count, count)})
 
     def _payment_request_payload(db, rows: list[PaymentRequest]) -> list[dict]:
         payer_ids = {row.payer_user_id for row in rows}
