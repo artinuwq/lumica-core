@@ -520,22 +520,30 @@
         const typeLabels = { personal: "Персональная", family_admin: "Админ семьи", family_member: "Член семьи" };
         const userType = (u) => {
             if (u.is_group_admin) return "family_admin";
-            if (u.family || u.subscription_type === "family_member") return "family_member";
+            if (u.group_id || u.family || u.subscription_type === "family_member") return "family_member";
             return u.subscription_type === "family_admin" ? "family_admin" : "personal";
         };
         const filtered = users.filter((u) => {
             const matchesTerm = !term || [u.name, u.username, u.telegram_id, u.id].some((v) => String(v ?? "").toLowerCase().includes(term));
-            const matchesType = !filters.type || userType(u) === filters.type;
+            const matchesType = !filters.type || (filters.type === "family" ? userType(u) !== "personal" : userType(u) === filters.type);
             const matchesOnline = !filters.online || onlineSet.has(u.id);
             return matchesTerm && matchesType && matchesOnline;
         });
-        const rows = filtered.map((u) => {
+        const displayUsers = [...filtered];
+        if (filters.type === "family") {
+            filtered.filter((u) => userType(u) === "family_member").forEach((member) => {
+                const admin = users.find((u) => String(u.group_id || "") === String(member.group_id || "") && userType(u) === "family_admin");
+                if (admin && !displayUsers.some((u) => u.id === admin.id)) displayUsers.push(admin);
+            });
+            displayUsers.sort((a, b) => String(a.group_id || ("solo-" + a.id)).localeCompare(String(b.group_id || ("solo-" + b.id)), "ru", { numeric: true }) || Number(userType(b) === "family_admin") - Number(userType(a) === "family_admin") || Number(a.id) - Number(b.id));
+        }
+        const rows = displayUsers.map((u) => {
             const member = userType(u) === "family_member";
             const source = member ? u.family || {} : u;
             // Серая капсула - значение взято у админа семьи.
             const value = (text) => member && text !== "—" ? `<span class="inherited" title="Из подписки админа семьи">${text}</span>` : text;
             return `
-            <tr class="clickable-row" data-open-user="${u.id}">
+            <tr class="clickable-row ${filters.type === "family" ? (userType(u) === "family_admin" ? "family-admin-row" : "family-member-row") : ""}" data-open-user="${u.id}">
                 <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${hideUserIdentifiers ? "\u2022\u2022\u2022\u2022" : u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "\u2014")}`}</small></div></div></td>
                 <td>${typeLabels[userType(u)]}</td>
                 <td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
@@ -547,7 +555,7 @@
             <section class="panel"><div class="toolbar users-toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username или Telegram ID"><button class="button secondary" data-action="users-search">Найти</button>
                 <select class="select filter-select" id="users-type-filter"><option value="">Все типы</option><option value="personal" ${filters.type === "personal" ? "selected" : ""}>Персональные</option><option value="family_admin" ${filters.type === "family_admin" ? "selected" : ""}>Админы семьи</option><option value="family_member" ${filters.type === "family_member" ? "selected" : ""}>Члены семьи</option></select>
                 <label class="checkbox-row"><input id="users-online-filter" type="checkbox" ${filters.online ? "checked" : ""}> Только онлайн</label></div><div class="toolbar-right"><button class="button ghost" data-action="users-reset">Сбросить</button></div></div>
-            <div class="users-filter-bar" aria-label="\u0424\u0438\u043b\u044c\u0442\u0440\u044b \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0435\u0439"><span class="users-filter-label">\u0422\u0438\u043f</span>${[["", "\u0412\u0441\u0435"], ["personal", "\u041f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0435"], ["family_admin", "\u0410\u0434\u043c\u0438\u043d\u044b \u0441\u0435\u043c\u044c\u0438"], ["family_member", "\u0427\u043b\u0435\u043d\u044b \u0441\u0435\u043c\u044c\u0438"]].map(([value, label]) => `<button type="button" class="filter-chip ${filters.type === value ? "active" : ""}" data-user-type="${value}" aria-pressed="${filters.type === value}">${label}</button>`).join("")}<button type="button" class="filter-chip ${filters.online ? "active" : ""}" data-user-online aria-pressed="${filters.online}"><span class="filter-chip-dot"></span>\u041e\u043d\u043b\u0430\u0439\u043d</button><button type="button" class="filter-chip privacy-chip ${hideUserIdentifiers ? "active" : ""}" data-user-privacy aria-pressed="${hideUserIdentifiers}">${hideUserIdentifiers ? "\u25c9" : "\u25ce"} ${hideUserIdentifiers ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u0441\u043a\u0440\u044b\u0442\u044b" : "\u0421\u043a\u0440\u044b\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"}</button></div>
+            <div class="users-filter-bar" aria-label="\u0424\u0438\u043b\u044c\u0442\u0440\u044b \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0435\u0439"><span class="users-filter-label">\u0422\u0438\u043f</span>${[["", "\u0412\u0441\u0435"], ["personal", "\u041f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0435"], ["family", "\u0421\u0435\u043c\u044c\u0438"]].map(([value, label]) => `<button type="button" class="filter-chip ${filters.type === value ? "active" : ""}" data-user-type="${value}" aria-pressed="${filters.type === value}">${label}</button>`).join("")}<button type="button" class="filter-chip ${filters.online ? "active" : ""}" data-user-online aria-pressed="${filters.online}"><span class="filter-chip-dot"></span>\u041e\u043d\u043b\u0430\u0439\u043d</button><button type="button" class="filter-chip privacy-chip ${hideUserIdentifiers ? "active" : ""}" data-user-privacy aria-pressed="${hideUserIdentifiers}">${hideUserIdentifiers ? "\u25c9" : "\u25ce"} ${hideUserIdentifiers ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u0441\u043a\u0440\u044b\u0442\u044b" : "\u0421\u043a\u0440\u044b\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"}</button></div>
             ${table(["Пользователь", "Тип подписки", "Подключение", "Окончание", "Стоимость", "Сервера"], rows, "Пользователи не найдены")}</section>`;
     }
 

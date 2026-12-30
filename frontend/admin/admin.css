@@ -376,6 +376,11 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .subnav-note { padding: 8px 10px; align-self: center; white-space: nowrap; }
 
 .inherited { display: inline-block; padding: 3px 10px; border-radius: 99px; background: rgba(154,170,198,.18); color: var(--lm-muted); white-space: nowrap; }
+.family-admin-row td { border-top: 1px solid var(--line-strong); background: rgba(65,118,194,.06); }
+.family-admin-row:first-child td { border-top: 0; }
+.family-member-row td:first-child { padding-left: 28px; }
+.family-member-row .user-cell { position: relative; }
+.family-member-row .user-cell::before { content: "↳"; position: absolute; left: -17px; color: var(--muted-2); font-size: 15px; }
 /* Переменные админки берутся из lumica-theme.css */
 :root { --bg: var(--lm-bg); --bg-2: var(--lm-surface); --surface: var(--lm-surface); --surface-2: var(--lm-surface-2); --surface-3: var(--lm-surface-3); --line: var(--lm-line); --line-strong: #33497a; --text: var(--lm-text); --muted: var(--lm-muted); --purple: var(--lm-link); --purple-2: var(--lm-accent); --purple-soft: rgba(37,99,217,.18); --green: var(--lm-success); --amber: var(--lm-warning); --red: var(--lm-danger); --radius: var(--lm-radius); font-family: var(--lm-font); }
 .sidebar { background: #0c1625; }
@@ -407,7 +412,6 @@ svg.nav-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: curren
 .button.primary { background: var(--lm-accent); color: var(--lm-on-accent); }
 
 /* Сворачиваемое меню */
-.sidebar-toggle { align-self: flex-end; width: 40px; height: 34px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
 .admin-app.collapsed { grid-template-columns: 68px minmax(0,1fr); }
 .admin-app.collapsed .sidebar { padding-left: 8px; padding-right: 8px; }
 .admin-app.collapsed .brand { justify-content: center; padding-left: 0; padding-right: 0; }
@@ -415,7 +419,34 @@ svg.nav-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: curren
 .admin-app.collapsed .nav-item { justify-content: center; padding: 0; }
 .admin-app.collapsed .sidebar-toggle { align-self: center; }
 .admin-app.collapsed .connection-card { justify-content: center; padding: 12px 0; }
-@media (max-width: 860px) { .sidebar-toggle { display: none; } }
+/* Smooth sidebar collapse, triggered from the Lumica mark. */
+.admin-app { transition: grid-template-columns .38s cubic-bezier(.2,.8,.2,1); }
+.sidebar { min-width: 0; overflow: hidden; transition: padding .38s cubic-bezier(.2,.8,.2,1); }
+.brand { width: 100%; min-width: 0; border: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
+.brand-mark { flex: 0 0 35px; transition: transform .38s cubic-bezier(.2,.8,.2,1), filter .38s ease; }
+.brand:hover .brand-mark { filter: brightness(1.18); }
+.brand-word, .sidebar-caption, .nav-group-label, .nav-item > span, .connection-card div, .support-link {
+    transition: opacity .2s ease, max-width .32s ease, transform .32s ease;
+}
+.admin-app.collapsed .brand { justify-content: center; padding-left: 0; padding-right: 0; }
+.admin-app.collapsed .brand-mark { transform: rotate(180deg); }
+.admin-app.collapsed .brand-word, .admin-app.collapsed .sidebar-caption, .admin-app.collapsed .nav-group-label,
+.admin-app.collapsed .nav-item > span, .admin-app.collapsed .connection-card div, .admin-app.collapsed .support-link {
+    display: block !important; width: 0; max-width: 0; min-width: 0; height: auto; overflow: hidden; padding: 0; margin: 0;
+    opacity: 0; transform: translateX(-8px); pointer-events: none;
+}
+.admin-app.collapsed .nav-item { justify-content: center; gap: 0; padding: 0; }
+.admin-app.collapsed .nav-count { min-width: 0; height: 0; padding: 0; }
+@media (max-width: 860px) {
+    .admin-app { grid-template-columns: 248px minmax(0,1fr); }
+    .admin-app.collapsed { grid-template-columns: 68px minmax(0,1fr); }
+    .admin-app:not(.collapsed) .brand { justify-content: flex-start; padding: 0 11px 22px; }
+    .admin-app:not(.collapsed) .brand-word, .admin-app:not(.collapsed) .sidebar-caption,
+    .admin-app:not(.collapsed) .nav-group-label, .admin-app:not(.collapsed) .nav-item > span,
+    .admin-app:not(.collapsed) .connection-card div, .admin-app:not(.collapsed) .support-link {
+        display: block; width: auto; max-width: none; min-width: 0; height: auto; overflow: visible; opacity: 1; padding: initial; margin: initial; transform: none; pointer-events: auto;
+    }
+}
 .attention { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 16px; }
 .attention button { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); color: var(--muted); cursor: pointer; }
 .attention strong { display: block; font-size: 32px; color: var(--amber); }
