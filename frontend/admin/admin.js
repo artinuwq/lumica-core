@@ -19,8 +19,11 @@
     };
 
     const USER_PRIVACY_KEY = "lumica.admin.users.hide-identifiers";
+    const DEMO_MODE_KEY = "lumica.admin.demo-mode";
     let hideUserIdentifiers = false;
+    let demoMode = false;
     try { hideUserIdentifiers = sessionStorage.getItem(USER_PRIVACY_KEY) === "1"; } catch (_) { /* хранилище недоступно */ }
+    try { demoMode = sessionStorage.getItem(DEMO_MODE_KEY) === "1"; } catch (_) { /* хранилище недоступно */ }
     const APPLICATIONS_HIDDEN_KEY = "lumica.admin.applications.hidden";
     let applicationsHidden = false;
     try { applicationsHidden = localStorage.getItem(APPLICATIONS_HIDDEN_KEY) === "1"; } catch (_) { /* хранилище недоступно */ }
@@ -494,7 +497,7 @@
                 ${stat("Пользователи", number(users.length), "Управляемые записи", "◉")}
                 ${stat("Серверы", `${healthy} / ${panels.length}`, !panels.length ? "Не добавлены" : healthy === panels.length ? "Все работают" : "Есть проблемы", "▤", healthy === panels.length ? "green" : "amber")}
                 ${stat("Подключения", number(onlineUsers), "Сейчас онлайн", "⌁", "blue")}
-                ${stat("Прогноз за месяц", money(summary.receipts), `Долг: ${money(summary.debt?.amount)}`, "₽", "amber")}
+                ${stat("Прогноз за месяц", demoMode ? "нихуя" : money(summary.receipts), `Долг: ${demoMode ? "—" : money(summary.debt?.amount)}`, "₽", "amber")}
             </div>
             <div class="grid dash-grid section-gap">
                 <div class="dashboard-column">
@@ -540,6 +543,7 @@
             });
             displayUsers.sort((a, b) => String(a.group_id || ("solo-" + a.id)).localeCompare(String(b.group_id || ("solo-" + b.id)), "ru", { numeric: true }) || Number(userType(b) === "family_admin") - Number(userType(a) === "family_admin") || Number(a.id) - Number(b.id));
         }
+        const identifiersHidden = demoMode || hideUserIdentifiers;
         const rows = displayUsers.map((u) => {
             const member = userType(u) === "family_member";
             const source = member ? u.family || {} : u;
@@ -547,10 +551,10 @@
             const value = (text) => member && text !== "—" ? `<span class="inherited" title="Из подписки админа семьи">${text}</span>` : text;
             return `
             <tr class="clickable-row ${filters.type === "family" ? (userType(u) === "family_admin" ? "family-admin-row" : "family-member-row") : ""}" data-open-user="${u.id}">
-                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${hideUserIdentifiers ? "\u2022\u2022\u2022\u2022" : u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "\u2014")}`}</small></div></div></td>
+                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${identifiersHidden ? "\u2022\u2022\u2022\u2022" : u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "\u2014")}`}</small></div></div></td>
                 <td>${typeLabels[userType(u)]}</td>
                 <td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
-                <td>${value(fmtDate(source.access_until))}</td><td>${value(money(source.price_amount))}</td>
+                <td>${value(fmtDate(source.access_until))}</td><td>${demoMode ? "—" : value(money(source.price_amount))}</td>
                 <td>${number((u.servers || []).length)}</td>
             </tr>`;
         }).join("");
@@ -558,7 +562,7 @@
             <section class="panel"><div class="toolbar users-toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username или Telegram ID"><button class="button secondary" data-action="users-search">Найти</button>
                 <select class="select filter-select" id="users-type-filter"><option value="">Все типы</option><option value="personal" ${filters.type === "personal" ? "selected" : ""}>Персональные</option><option value="family_admin" ${filters.type === "family_admin" ? "selected" : ""}>Админы семьи</option><option value="family_member" ${filters.type === "family_member" ? "selected" : ""}>Члены семьи</option></select>
                 <label class="checkbox-row"><input id="users-online-filter" type="checkbox" ${filters.online ? "checked" : ""}> Только онлайн</label></div><div class="toolbar-right"><button class="button ghost" data-action="users-reset">Сбросить</button></div></div>
-            <div class="users-filter-bar" aria-label="\u0424\u0438\u043b\u044c\u0442\u0440\u044b \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0435\u0439"><span class="users-filter-label">\u0422\u0438\u043f</span>${[["", "\u0412\u0441\u0435"], ["personal", "\u041f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0435"], ["family", "\u0421\u0435\u043c\u044c\u0438"]].map(([value, label]) => `<button type="button" class="filter-chip ${filters.type === value ? "active" : ""}" data-user-type="${value}" aria-pressed="${filters.type === value}">${label}</button>`).join("")}<button type="button" class="filter-chip ${filters.online ? "active" : ""}" data-user-online aria-pressed="${filters.online}"><span class="filter-chip-dot"></span>\u041e\u043d\u043b\u0430\u0439\u043d</button><button type="button" class="filter-chip privacy-chip ${hideUserIdentifiers ? "active" : ""}" data-user-privacy aria-pressed="${hideUserIdentifiers}">${hideUserIdentifiers ? "\u25c9" : "\u25ce"} ${hideUserIdentifiers ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u0441\u043a\u0440\u044b\u0442\u044b" : "\u0421\u043a\u0440\u044b\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"}</button></div>
+            <div class="users-filter-bar" aria-label="\u0424\u0438\u043b\u044c\u0442\u0440\u044b \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0435\u0439"><span class="users-filter-label">\u0422\u0438\u043f</span>${[["", "\u0412\u0441\u0435"], ["personal", "\u041f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0435"], ["family", "\u0421\u0435\u043c\u044c\u0438"]].map(([value, label]) => `<button type="button" class="filter-chip ${filters.type === value ? "active" : ""}" data-user-type="${value}" aria-pressed="${filters.type === value}">${label}</button>`).join("")}<button type="button" class="filter-chip ${filters.online ? "active" : ""}" data-user-online aria-pressed="${filters.online}"><span class="filter-chip-dot"></span>\u041e\u043d\u043b\u0430\u0439\u043d</button><button type="button" class="filter-chip privacy-chip ${identifiersHidden ? "active" : ""}" data-user-privacy aria-pressed="${identifiersHidden}" ${demoMode ? "disabled" : ""}>${demoMode ? "\u25c9 \u0414\u0435\u043c\u043e-\u0440\u0435\u0436\u0438\u043c" : identifiersHidden ? "\u25c9 \u0414\u0430\u043d\u043d\u044b\u0435 \u0441\u043a\u0440\u044b\u0442\u044b" : "\u25ce \u0421\u043a\u0440\u044b\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"}</button></div>
             ${table(["Пользователь", "Тип подписки", "Подключение", "Окончание", "Стоимость", "Сервера"], rows, "Пользователи не найдены")}</section>`;
     }
 
@@ -633,7 +637,7 @@
     async function pagePayments() {
         const data = await request("/api/admin/payment-requests");
         const items = data.data || [];
-        const rows = items.map((item) => `<tr><td><strong>${esc(item.payer_name || `Плательщик #${item.payer_user_id}`)}</strong><small>${item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "—")}`}</small></td><td>${money(item.amount)}</td><td>${(item.subscriptions || []).map((s) => esc(s.user_name)).join(", ") || "—"}</td><td>${fmtDate(item.created_at, true)}</td><td>${badge(item.status, item.status === "extended" ? "success" : item.status === "rejected" ? "danger" : item.status === "pending" ? "warning" : "neutral")}</td><td><div class="button-row">${item.has_receipt ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">Чек</button>` : ""}${item.status === "pending" ? `<button class="button small primary" data-action="confirm-payment" data-id="${item.id}">Подтвердить</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">Отклонить</button>` : item.status === "confirmed" ? `<button class="button small primary" data-action="extend-payment" data-id="${item.id}">Продлить</button><button class="button small secondary" data-action="skip-payment" data-id="${item.id}">Пропустить</button>` : "—"}</div></td></tr>`).join("");
+        const rows = items.map((item) => `<tr><td><strong>${demoMode ? "••••" : esc(item.payer_name || `Плательщик #${item.payer_user_id}`)}</strong><small>${demoMode ? "••••" : item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "—")}`}</small></td><td>${demoMode ? "—" : money(item.amount)}</td><td>${demoMode ? "—" : (item.subscriptions || []).map((s) => esc(s.user_name)).join(", ") || "—"}</td><td>${demoMode ? "—" : fmtDate(item.created_at, true)}</td><td>${badge(item.status, item.status === "extended" ? "success" : item.status === "rejected" ? "danger" : item.status === "pending" ? "warning" : "neutral")}</td><td><div class="button-row">${item.has_receipt && !demoMode ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">Чек</button>` : ""}${item.status === "pending" ? `<button class="button small primary" data-action="confirm-payment" data-id="${item.id}">Подтвердить</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">Отклонить</button>` : item.status === "confirmed" ? `<button class="button small primary" data-action="extend-payment" data-id="${item.id}">Продлить</button><button class="button small secondary" data-action="skip-payment" data-id="${item.id}">Пропустить</button>` : "—"}</div></td></tr>`).join("");
         workspace.innerHTML = `${pageHeader("Финансы · Платёжные заявки", "Проверка платежных заявок. Оригиналы чеков остаются в Telegram и не сохраняются на VPS.", `<button class="button secondary" data-route="admin/finance">← К финансам</button>`)}<div class="subnav"><button data-route="admin/finance">Прогноз</button><button class="active" data-route="admin/payments">Платёжные заявки</button></div>${panel("Платёжные заявки", table(["Плательщик", "Сумма", "За кого", "Дата", "Статус", "Действия"], rows, "Платёжных заявок пока нет"))}`;
     }
 
@@ -642,14 +646,14 @@
         const s = data.summary || {};
         const byDay = s.by_day || {};
         const debtors = s.debtors || [];
-        const days = Object.entries(byDay).map(([key, v]) => `<div class="data-row"><div><strong>${key === "none" ? "Без дня оплаты" : key === "other" ? "Другие даты" : `День ${key}`}</strong><small>${number(v.payers)} плательщиков</small></div><div class="data-row-value">${money(v.amount)}</div></div>`).join("");
-        const debtorRows = debtors.map((d) => `<tr><td><strong>${esc(d.name)}</strong><small>${d.username ? `@${esc(d.username)}` : `ID ${d.user_id}`}</small></td><td>${money(d.amount)}</td><td>${number(d.periods)}</td><td>${fmtDate(d.due_date)}</td><td><button class="button small secondary" data-open-user="${d.user_id}">Профиль</button></td></tr>`).join("");
-        const paymentRows = (paymentData.data || []).map((item) => `<tr><td><strong>${esc(item.payer_name || `\u041f\u043b\u0430\u0442\u0435\u043b\u044c\u0449\u0438\u043a #${item.payer_user_id}`)}</strong><small>${item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "\u2014")}`}</small></td><td>${money(item.amount)}</td><td>${(item.subscriptions || []).map((sub) => esc(sub.user_name)).join(", ") || "\u2014"}</td><td>${fmtDate(item.created_at, true)}</td><td>${item.has_receipt ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">\u0427\u0435\u043a</button>` : "?"}</td><td><div class="button-row"><button class="button small primary" data-action="confirm-payment" data-id="${item.id}">\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044c</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">\u041e\u0442\u043a\u043b\u043e\u043d\u0438\u0442\u044c</button></div></td></tr>`).join("");
+        const days = Object.entries(byDay).map(([key, v]) => `<div class="data-row"><div><strong>${key === "none" ? "Без дня оплаты" : key === "other" ? "Другие даты" : `День ${key}`}</strong><small>${number(v.payers)} плательщиков</small></div><div class="data-row-value">${demoMode ? "—" : money(v.amount)}</div></div>`).join("");
+        const debtorRows = debtors.map((d) => `<tr><td><strong>${demoMode ? "••••" : esc(d.name)}</strong><small>${demoMode ? "••••" : d.username ? `@${esc(d.username)}` : `ID ${d.user_id}`}</small></td><td>${demoMode ? "—" : money(d.amount)}</td><td>${demoMode ? "—" : number(d.periods)}</td><td>${demoMode ? "—" : fmtDate(d.due_date)}</td><td>${demoMode ? "—" : `<button class="button small secondary" data-open-user="${d.user_id}">Профиль</button>`}</td></tr>`).join("");
+        const paymentRows = (paymentData.data || []).map((item) => `<tr><td><strong>${demoMode ? "••••" : esc(item.payer_name || `\u041f\u043b\u0430\u0442\u0435\u043b\u044c\u0449\u0438\u043a #${item.payer_user_id}`)}</strong><small>${demoMode ? "••••" : item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "\u2014")}`}</small></td><td>${demoMode ? "—" : money(item.amount)}</td><td>${demoMode ? "—" : (item.subscriptions || []).map((sub) => esc(sub.user_name)).join(", ") || "\u2014"}</td><td>${demoMode ? "—" : fmtDate(item.created_at, true)}</td><td>${item.has_receipt && !demoMode ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">\u0427\u0435\u043a</button>` : "—"}</td><td><div class="button-row"><button class="button small primary" data-action="confirm-payment" data-id="${item.id}">\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044c</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">\u041e\u0442\u043a\u043b\u043e\u043d\u0438\u0442\u044c</button></div></td></tr>`).join("");
         workspace.innerHTML = `${pageHeader("Финансы", "Прогноз подписочных поступлений, расходы и задолженность.", `${soonButton("Рассчитать заново")}${soonButton("Экспорт")}<button class="button secondary" data-route="admin/payments">Платёжные заявки →</button>`)}
             <div class="subnav"><button class="active" data-route="admin/finance">Прогноз</button><button data-route="admin/payments">Платёжные заявки</button><span class="muted subnav-note">Расчёт на ${fmtDate(s.today)}</span></div>
-            <div class="grid stats-grid">${stat("Ожидаемые поступления", money(s.receipts), `${number(s.payers)} плательщиков`, "↗", "green")}${stat("Расходы", money(s.expenses), "Регулярные расходы в месяц", "↘", "amber")}${stat("Результат", money(s.income), "Поступления минус расходы", "₽", Number(s.income) >= 0 ? "green" : "red")}${stat("Задолженность", money(s.debt?.amount), `${number(s.debt?.count)} должников`, "!", "amber")}</div>
+            <div class="grid stats-grid">${stat("Ожидаемые поступления", demoMode ? "нихуя" : money(s.receipts), demoMode ? "Все суммы скрыты" : `${number(s.payers)} плательщиков`, "↗", "green")}${stat("Расходы", demoMode ? "дохуя" : money(s.expenses), demoMode ? "Все суммы скрыты" : "Регулярные расходы в месяц", "↘", "amber")}${stat("Результат", demoMode ? '<span class="demo-negative-infinity">↘ −∞</span>' : money(s.income), demoMode ? "Расчёт скрыт" : "Поступления минус расходы", "₽", demoMode ? "red" : Number(s.income) >= 0 ? "green" : "red")}${stat("Задолженность", demoMode ? number(s.debt?.count) : money(s.debt?.amount), demoMode ? "сумма скрыта" : `${number(s.debt?.count)} должников`, "!", "amber")}</div>
             ${panel("\u0417\u0430\u044f\u0432\u043a\u0438 \u043d\u0430 \u043e\u043f\u043b\u0430\u0442\u0443", table(["\u041f\u043b\u0430\u0442\u0435\u043b\u044c\u0449\u0438\u043a", "\u0421\u0443\u043c\u043c\u0430", "\u0417\u0430 \u043a\u043e\u0433\u043e", "\u0414\u0430\u0442\u0430", "\u0427\u0435\u043a", "\u0414\u0435\u0439\u0441\u0442\u0432\u0438\u044f"], paymentRows, "\u041d\u0435\u0442 \u043e\u0436\u0438\u0434\u0430\u044e\u0449\u0438\u0445 \u043f\u043b\u0430\u0442\u0451\u0436\u043d\u044b\u0445 \u0437\u0430\u044f\u0432\u043e\u043a"), '<button class="button small secondary" data-route="admin/payments">\u0412\u0441\u0435 \u0437\u0430\u044f\u0432\u043a\u0438 &rarr;</button>')}
-            <div class="grid two-col section-gap">${panel("Прогноз по дням оплаты", `<div class="data-list">${days || '<div class="empty-state">Нет данных по дням оплаты</div>'}</div>`)}${panel("Ближайший платёж", s.next_payment ? `<div class="kv-grid"><div class="kv"><span>Дата</span><strong>${fmtDate(s.next_payment.date)}</strong></div><div class="kv"><span>Сумма</span><strong>${money(s.next_payment.amount)}</strong></div><div class="kv"><span>Плательщики</span><strong>${number(s.next_payment.payers)}</strong></div></div>` : '<div class="empty-state">Ближайший платёж не рассчитан</div>')}</div>
+            <div class="grid two-col section-gap">${panel("Прогноз по дням оплаты", `<div class="data-list">${days || (demoMode ? '<div class="data-row"><strong>—</strong></div>' : '<div class="empty-state">Нет данных по дням оплаты</div>')}</div>`)}${panel("Ближайший платёж", demoMode ? '<div class="kv-grid"><div class="kv"><span>Дата</span><strong>—</strong></div><div class="kv"><span>Сумма</span><strong>—</strong></div><div class="kv"><span>Плательщики</span><strong>—</strong></div></div>' : s.next_payment ? `<div class="kv-grid"><div class="kv"><span>Дата</span><strong>${fmtDate(s.next_payment.date)}</strong></div><div class="kv"><span>Сумма</span><strong>${money(s.next_payment.amount)}</strong></div><div class="kv"><span>Плательщики</span><strong>${number(s.next_payment.payers)}</strong></div></div>` : '<div class="empty-state">Ближайший платёж не рассчитан</div>')}</div>
             ${panel("Должники", table(["Плательщик", "Долг", "Периодов", "Срок оплаты", ""], debtorRows, "Должников нет"))}`;
     }
 
@@ -740,7 +744,7 @@
     }
 
     function settingsTabs(active) {
-        return `<div class="settings-tabs" role="tablist" aria-label="Разделы настроек"><button type="button" class="${active === "general" ? "active" : ""}" data-settings-tab="general" role="tab" aria-selected="${active === "general"}">Общие</button><button type="button" class="${active === "finance" ? "active" : ""}" data-settings-tab="finance" role="tab" aria-selected="${active === "finance"}">Финансы</button><button type="button" class="${active === "audit" ? "active" : ""}" data-settings-tab="audit" role="tab" aria-selected="${active === "audit"}">Журнал аудита</button><button type="button" class="${active === "version" ? "active" : ""}" data-settings-tab="version" role="tab" aria-selected="${active === "version"}">Версия</button></div>`;
+        return `<div class="settings-tabs" role="tablist" aria-label="Разделы настроек"><button type="button" class="${active === "general" ? "active" : ""}" data-settings-tab="general" role="tab" aria-selected="${active === "general"}">Общие</button><button type="button" class="${active === "finance" ? "active" : ""}" data-settings-tab="finance" role="tab" aria-selected="${active === "finance"}">Финансы</button><button type="button" class="${active === "demo" ? "active" : ""}" data-settings-tab="demo" role="tab" aria-selected="${active === "demo"}">Демо-режим</button><button type="button" class="${active === "audit" ? "active" : ""}" data-settings-tab="audit" role="tab" aria-selected="${active === "audit"}">Журнал аудита</button><button type="button" class="${active === "version" ? "active" : ""}" data-settings-tab="version" role="tab" aria-selected="${active === "version"}">Версия</button></div>`;
     }
 
     async function pageSettings(tab = state.settingsTab || "general") {
@@ -753,10 +757,14 @@
             await pageAudit();
             return;
         }
+        if (tab === "demo") {
+            workspace.innerHTML = `${settingsTabs("demo")}${pageHeader("Демо-режим", "Скрывает личные и финансовые данные в текущей сессии.")}${panel("Защита данных на демонстрации", `<div class="demo-mode-card"><div class="demo-mode-icon">◉</div><div class="demo-mode-copy"><strong>${demoMode ? "Демо-режим включён" : "Демо-режим выключен"}</strong><p>${demoMode ? "Идентификаторы клиентов и финансовые суммы скрыты." : "Включите режим перед демонстрацией экрана или панели."}</p></div><button type="button" class="demo-mode-toggle ${demoMode ? "is-on" : ""}" data-action="toggle-demo-mode" aria-pressed="${demoMode}"><span></span>${demoMode ? "Выключить" : "Включить"}</button></div><div class="notice mt-12">Настройка действует до закрытия вкладки и автоматически применяется к списку пользователей, главной панели, финансам и платёжным заявкам.</div>`)}`;
+            return;
+        }
         if (tab === "finance") {
             const data = await request("/api/admin/finance/summary");
             const expenses = data.summary?.expenses ?? 0;
-            workspace.innerHTML = `${settingsTabs("finance")}${pageHeader("Финансы", "Настройка регулярных расходов для финансового прогноза.")}${panel("Регулярные расходы", `<form id="expenses-form" class="form-grid"><label class="form-field"><span class="field-label">Расходы в месяц</span><input class="field" name="amount" type="number" min="0" step="0.01" value="${esc(expenses)}" required></label><div class="form-field form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}`;
+            workspace.innerHTML = `${settingsTabs("finance")}${pageHeader("Финансы", "Настройка регулярных расходов для финансового прогноза.")}${panel("Регулярные расходы", `<form id="expenses-form" class="form-grid"><label class="form-field"><span class="field-label">Расходы в месяц</span><input class="field" name="amount" type="number" min="0" step="0.01" value="${demoMode ? "" : esc(expenses)}" placeholder="${demoMode ? "Скрыто демо-режимом" : ""}" ${demoMode ? "disabled" : "required"}></label><div class="form-field form-actions"><button class="button primary" type="submit" ${demoMode ? "disabled" : ""}>Сохранить</button></div></form>`)}`;
             return;
         }
         const [subscription, session] = await Promise.all([
@@ -910,6 +918,13 @@
             } finally { element.disabled = false; }
         }
         else if (action === "security-totp-setup") await startSecurityTotpSetup();
+        else if (action === "toggle-demo-mode") {
+            demoMode = !demoMode;
+            try { sessionStorage.setItem(DEMO_MODE_KEY, demoMode ? "1" : "0"); } catch (_) { /* хранилище недоступно */ }
+            toast(demoMode ? "Демо-режим включён" : "Демо-режим выключен");
+            if (state.route === "settings") await pageSettings("demo");
+            else await renderRoute();
+        }
         else if (action === "check-version") await pageVersionSettings();
         else if (action === "start-update") await startVersionUpdate();
         else if (action === "confirm-update") await performVersionUpdate();

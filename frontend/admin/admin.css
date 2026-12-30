@@ -260,6 +260,16 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .settings-tabs { display: flex; gap: 5px; width: max-content; max-width: 100%; margin: 0 0 16px; padding: 4px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.025); }
 .settings-tabs button { padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; }
 .settings-tabs button.active { color: var(--text); background: rgba(139,183,250,.14); }
+.demo-mode-card { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(120deg, rgba(139,183,250,.07), rgba(255,255,255,.018)); }
+.demo-mode-icon { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border: 1px solid rgba(139,183,250,.22); border-radius: 12px; background: rgba(139,183,250,.1); color: #a9caff; font-size: 19px; }
+.demo-mode-copy { flex: 1; min-width: 0; }
+.demo-mode-copy strong { color: var(--text); font-size: 12px; }
+.demo-mode-copy p { margin: 4px 0 0; color: var(--muted); font-size: 10px; }
+.demo-mode-toggle { min-width: 104px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: rgba(255,255,255,.035); color: var(--muted); font-size: 10px; cursor: pointer; transition: .18s ease; }
+.demo-mode-toggle > span { width: 8px; height: 8px; border-radius: 50%; background: #64748b; box-shadow: 0 0 0 3px rgba(100,116,139,.13); }
+.demo-mode-toggle.is-on { border-color: rgba(99,199,178,.3); color: #b7f4e5; background: rgba(55,160,137,.12); }
+.demo-mode-toggle.is-on > span { background: #63c7b2; box-shadow: 0 0 0 3px rgba(99,199,178,.14), 0 0 12px rgba(99,199,178,.55); }
+.demo-negative-infinity { display: inline-block; color: #ff8291; font-size: .9em; letter-spacing: -.03em; text-shadow: 0 0 18px rgba(255,113,135,.24); }
 .security-intro { display: flex; align-items: center; gap: 14px; margin: 4px 0 16px; padding: 18px; border: 1px solid rgba(139,183,250,.17); border-radius: 15px; background: radial-gradient(circle at 0 0, rgba(140,126,255,.12), transparent 44%), linear-gradient(135deg, rgba(22,34,52,.96), rgba(15,24,38,.96)); }
 .security-intro-mark { width: 40px; height: 40px; flex: 0 0 40px; display: grid; place-items: center; border: 1px solid rgba(165,151,255,.2); border-radius: 13px; background: rgba(151,132,255,.13); color: #b7aaff; font-size: 20px; }
 .security-intro strong { color: var(--text); font-size: 12px; }
