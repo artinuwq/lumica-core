@@ -146,6 +146,26 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .button-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
 .toolbar-left, .toolbar-right { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.users-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+.users-toolbar .toolbar-left { display: flex; flex: 1; min-width: 0; }
+.users-toolbar .toolbar-left > .field { width: min(390px, 100%); }
+.users-toolbar .toolbar-left > .filter-select, .users-toolbar .toolbar-left > .checkbox-row { display: none; }
+.users-filter-bar { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-bottom: 14px; padding-top: 11px; border-top: 1px solid var(--line); }
+.users-filter-label { margin-right: 2px; color: var(--muted-2); font-size: 9px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.filter-chip { min-height: 31px; padding: 0 11px; display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 1px solid var(--line-strong); border-radius: 999px; color: var(--muted); background: rgba(4,10,18,.42); font: inherit; font-size: 10px; white-space: nowrap; cursor: pointer; transition: color .16s ease, border-color .16s ease, background .16s ease, transform .16s ease; }
+.filter-chip:hover { color: var(--text); border-color: rgba(139,183,250,.42); transform: translateY(-1px); }
+.filter-chip.active { color: #dceaff; border-color: rgba(139,183,250,.5); background: rgba(87,145,226,.16); }
+.filter-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-2); }
+.filter-chip.active .filter-chip-dot { background: var(--green); box-shadow: 0 0 9px rgba(87,214,160,.55); }
+.privacy-chip { margin-left: auto; }
+@media (max-width: 680px) {
+    .users-toolbar { align-items: stretch; }
+    .users-toolbar .toolbar-left { flex-wrap: nowrap; }
+    .users-toolbar .toolbar-left > .field { width: auto; min-width: 0; flex: 1; }
+    .users-filter-bar { gap: 6px; }
+    .filter-chip { min-height: 30px; padding: 0 9px; font-size: 9px; }
+    .privacy-chip { margin-left: 0; }
+}
 .field, .select, .textarea { width: 100%; min-height: 37px; padding: 9px 11px; outline: 0; border: 1px solid var(--line-strong); border-radius: 9px; color: var(--text); background: rgba(4,10,18,.48); font-size: 11px; }
 .field:focus, .select:focus, .textarea:focus { border-color: rgba(139,183,250,.72); box-shadow: 0 0 0 3px rgba(139,183,250,.1); }
 .field::placeholder, .textarea::placeholder { color: #6d7d94; }

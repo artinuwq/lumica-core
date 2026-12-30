@@ -18,6 +18,10 @@
         updateWaiting: false,
     };
 
+    const USER_PRIVACY_KEY = "lumica.admin.users.hide-identifiers";
+    let hideUserIdentifiers = false;
+    try { hideUserIdentifiers = sessionStorage.getItem(USER_PRIVACY_KEY) === "1"; } catch (_) { /* хранилище недоступно */ }
+
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
     const workspace = $("#workspace");
@@ -532,7 +536,7 @@
             const value = (text) => member && text !== "—" ? `<span class="inherited" title="Из подписки админа семьи">${text}</span>` : text;
             return `
             <tr class="clickable-row" data-open-user="${u.id}">
-                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "—")}`}</small></div></div></td>
+                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${hideUserIdentifiers ? "\u2022\u2022\u2022\u2022" : u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "\u2014")}`}</small></div></div></td>
                 <td>${typeLabels[userType(u)]}</td>
                 <td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
                 <td>${value(fmtDate(source.access_until))}</td><td>${value(money(source.price_amount))}</td>
@@ -540,9 +544,10 @@
             </tr>`;
         }).join("");
         workspace.innerHTML = `${pageHeader("Пользователи", "Поиск и управление клиентами, подписками и устройствами.", `<span class="muted">${filtered.length} из ${users.length}</span><button class="button primary" data-action="create-user">＋ Добавить пользователя</button>`)}
-            <section class="panel"><div class="toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username или Telegram ID"><button class="button secondary" data-action="users-search">Найти</button>
+            <section class="panel"><div class="toolbar users-toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username или Telegram ID"><button class="button secondary" data-action="users-search">Найти</button>
                 <select class="select filter-select" id="users-type-filter"><option value="">Все типы</option><option value="personal" ${filters.type === "personal" ? "selected" : ""}>Персональные</option><option value="family_admin" ${filters.type === "family_admin" ? "selected" : ""}>Админы семьи</option><option value="family_member" ${filters.type === "family_member" ? "selected" : ""}>Члены семьи</option></select>
                 <label class="checkbox-row"><input id="users-online-filter" type="checkbox" ${filters.online ? "checked" : ""}> Только онлайн</label></div><div class="toolbar-right"><button class="button ghost" data-action="users-reset">Сбросить</button></div></div>
+            <div class="users-filter-bar" aria-label="\u0424\u0438\u043b\u044c\u0442\u0440\u044b \u043f\u043e\u043b\u044c\u0437\u043e\u0432\u0430\u0442\u0435\u043b\u0435\u0439"><span class="users-filter-label">\u0422\u0438\u043f</span>${[["", "\u0412\u0441\u0435"], ["personal", "\u041f\u0435\u0440\u0441\u043e\u043d\u0430\u043b\u044c\u043d\u044b\u0435"], ["family_admin", "\u0410\u0434\u043c\u0438\u043d\u044b \u0441\u0435\u043c\u044c\u0438"], ["family_member", "\u0427\u043b\u0435\u043d\u044b \u0441\u0435\u043c\u044c\u0438"]].map(([value, label]) => `<button type="button" class="filter-chip ${filters.type === value ? "active" : ""}" data-user-type="${value}" aria-pressed="${filters.type === value}">${label}</button>`).join("")}<button type="button" class="filter-chip ${filters.online ? "active" : ""}" data-user-online aria-pressed="${filters.online}"><span class="filter-chip-dot"></span>\u041e\u043d\u043b\u0430\u0439\u043d</button><button type="button" class="filter-chip privacy-chip ${hideUserIdentifiers ? "active" : ""}" data-user-privacy aria-pressed="${hideUserIdentifiers}">${hideUserIdentifiers ? "\u25c9" : "\u25ce"} ${hideUserIdentifiers ? "\u0414\u0430\u043d\u043d\u044b\u0435 \u0441\u043a\u0440\u044b\u0442\u044b" : "\u0421\u043a\u0440\u044b\u0442\u044c \u0434\u0430\u043d\u043d\u044b\u0435"}</button></div>
             ${table(["Пользователь", "Тип подписки", "Подключение", "Окончание", "Стоимость", "Сервера"], rows, "Пользователи не найдены")}</section>`;
     }
 
@@ -870,7 +875,7 @@
             try { await publicRequest("/api/web/logout", "POST", {}); } catch (_) { /* cookie may already be gone */ }
             state.session = null; state.csrf = ""; await loadSession();
         } else if (action === "users-search") await pageUsers($("#users-filter")?.value || "");
-        else if (action === "users-reset") await pageUsers("");
+        else if (action === "users-reset") { state.userFilters = { status: "", type: "", online: false }; await pageUsers($("#users-filter")?.value || ""); }
         else if (action === "toggle-freeze") {
             const frozen = element.dataset.frozen !== "1";
             if (!confirm(frozen ? "Заморозить подписку и связанные подключения?" : "Разморозить подписку и связанные подключения?")) return;
@@ -1026,6 +1031,17 @@
             const menu = $("#profile-menu");
             if (menu) menu.hidden = true;
             $("[data-action=profile-menu]")?.setAttribute("aria-expanded", "false");
+        }
+        const userFilterButton = event.target.closest("[data-user-type], [data-user-online], [data-user-privacy]");
+        if (userFilterButton) {
+            if (userFilterButton.hasAttribute("data-user-type")) state.userFilters.type = userFilterButton.dataset.userType;
+            else if (userFilterButton.hasAttribute("data-user-online")) state.userFilters.online = !state.userFilters.online;
+            else {
+                hideUserIdentifiers = !hideUserIdentifiers;
+                try { sessionStorage.setItem(USER_PRIVACY_KEY, hideUserIdentifiers ? "1" : "0"); } catch (_) { /* sessionStorage ?????????? */ }
+            }
+            try { await pageUsers($("#users-filter")?.value || ""); } catch (error) { toast(error.message, "error"); }
+            return;
         }
         const settingsTabButton = event.target.closest("[data-settings-tab]");
         if (settingsTabButton) { await pageSettings(settingsTabButton.dataset.settingsTab); return; }
