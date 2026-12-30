@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from datetime import timedelta
+import logging
 from urllib.parse import quote
 
 from flask import Blueprint, g, jsonify, request
 from sqlalchemy import or_
 
 from lumica.domain.models import (
-    AdminAuditLog, Subscription, SupportCredential, SupportTicket, User, VpnAccount,
+    AdminAuditLog, AdminPasskey, Subscription, SupportCredential, SupportTicket, User, VpnAccount, WebSession,
 )
-from lumica.services.support import identity, oidc, security, tickets
+from lumica.services.support import identity, oidc, passkeys, security, tickets
 
-from .support_web import api, client_ip, fail
+from .support_web import MFA_TTL, api, client_ip, fail
+
+logger = logging.getLogger(__name__)
 
 STEP_UP_TTL = timedelta(minutes=5)
 
@@ -25,7 +28,43 @@ def register_support_admin_routes(app, limiter: security.RateLimiter) -> None:
         identity.audit(db, g.user.id, action, target, client_ip(), **details)
 
     def fresh_mfa() -> bool:
-        return identity.utcnow() - identity.as_utc(g.session.mfa_at) <= STEP_UP_TTL
+        passed = identity.as_utc(g.session.mfa_at)
+        return bool(passed and identity.utcnow() - passed <= STEP_UP_TTL)
+
+    def mfa_passed() -> bool:
+        passed = identity.as_utc(g.session.mfa_at)
+        return bool(passed and identity.utcnow() - passed <= MFA_TTL)
+
+    def factor_state(db):
+        totp = identity.mfa_row(db, g.user.id)
+        keys = db.query(AdminPasskey).filter_by(user_id=g.user.id).all()
+        return bool(totp and totp.confirmed), keys
+
+    def passkey_management_allowed(db) -> bool:
+        """Первый фактор можно зарегистрировать только после Telegram; далее нужна MFA-сессия."""
+        totp_enabled, keys = factor_state(db)
+        if not totp_enabled and not keys and g.session.method == "telegram":
+            return True
+        return mfa_passed()
+
+    def take_challenge(db, purpose: str) -> str | None:
+        challenge = g.session.webauthn_challenge
+        now = identity.utcnow()
+        if not challenge or g.session.webauthn_purpose != purpose:
+            return None
+        # Атомарно сжигаем challenge до проверки: повторная/параллельная отправка
+        # того же WebAuthn-ответа не должна пройти повторно.
+        affected = db.query(WebSession).filter(
+            WebSession.id == g.session.id,
+            WebSession.webauthn_challenge == challenge,
+            WebSession.webauthn_purpose == purpose,
+            WebSession.webauthn_expires_at >= now,
+        ).update({
+            WebSession.webauthn_challenge: None,
+            WebSession.webauthn_purpose: None,
+            WebSession.webauthn_expires_at: None,
+        }, synchronize_session=False)
+        return challenge if affected == 1 else None
 
     # ---------------------------------------------------------------- MFA
     @bp.post("/mfa/setup")
@@ -34,9 +73,12 @@ def register_support_admin_routes(app, limiter: security.RateLimiter) -> None:
         if not identity.is_admin(g.user):
             return fail("Недостаточно прав", 403)
         row = identity.mfa_row(db, g.user.id)
-        if (row and row.confirmed) or g.session.method != "telegram":
-            return fail("Настройка доступна только после входа через Telegram. "
-                        "Иначе выполните scripts/support_mfa.py на сервере", 403)
+        if row and row.confirmed:
+            return fail("Приложение-аутентификатор уже настроено", 409)
+        totp_enabled, passkey_rows = factor_state(db)
+        has_existing_factor = totp_enabled or bool(passkey_rows)
+        if (has_existing_factor and not mfa_passed()) or (not has_existing_factor and g.session.method != "telegram"):
+            return fail("Сначала подтвердите существующий фактор или войдите через Telegram для первой настройки", 403)
         try:
             secret = identity.start_mfa(db, g.user.id)
         except RuntimeError:
@@ -58,6 +100,197 @@ def register_support_admin_routes(app, limiter: security.RateLimiter) -> None:
             return fail("Неверный код" if row else "Сначала настройте приложение-аутентификатор", 401)
         g.session.mfa_at = identity.utcnow()
         identity.audit(db, g.user.id, "admin.mfa_passed", "", client_ip())
+        db.commit()
+        return jsonify({"ok": True})
+
+    # ---------------------------------------------------------------- Passkey / WebAuthn
+    @bp.post("/mfa/passkey/register/options")
+    @api(limiter, auth="user")
+    def passkey_register_options(db):
+        if not identity.is_admin(g.user):
+            return fail("Недостаточно прав", 403)
+        if not passkey_management_allowed(db):
+            return fail("Сначала подтвердите вход через TOTP или Passkey", 403)
+        if not limiter.allow(f"passkey-register:{g.user.id}", 5, 300):
+            return fail("Слишком много попыток. Подождите 5 минут", 429)
+        keys = db.query(AdminPasskey).filter_by(user_id=g.user.id).all()
+        try:
+            options, challenge, _, _ = passkeys.registration_options(
+                user_id=g.user.id,
+                user_name=g.user.username or f"admin-{g.user.id}",
+                display_name=g.user.name or g.user.username or f"Администратор {g.user.id}",
+                existing_ids=[key.credential_id for key in keys],
+            )
+        except passkeys.PasskeyError as exc:
+            return fail(str(exc), 503)
+        except Exception:
+            logger.exception("Unable to create WebAuthn registration options for admin %s", g.user.id)
+            return fail("Не удалось подготовить регистрацию Passkey", 503)
+        g.session.webauthn_challenge = challenge
+        g.session.webauthn_purpose = "register"
+        g.session.webauthn_expires_at = identity.utcnow() + timedelta(minutes=5)
+        db.commit()
+        return jsonify({"ok": True, "options": options})
+
+    @bp.post("/mfa/passkey/register/verify")
+    @api(limiter, auth="user")
+    def passkey_register_verify(db):
+        if not identity.is_admin(g.user):
+            return fail("Недостаточно прав", 403)
+        if not passkey_management_allowed(db):
+            return fail("Сначала подтвердите вход через TOTP или Passkey", 403)
+        if not limiter.allow(f"passkey-register-verify:{g.user.id}", 8, 300):
+            return fail("Слишком много попыток. Подождите 5 минут", 429)
+        challenge = take_challenge(db, "register")
+        db.commit()
+        if not challenge:
+            return fail("Запрос регистрации истёк. Начните заново", 400)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return fail("Некорректный ответ Passkey", 400)
+        credential = body.get("credential")
+        if not isinstance(credential, dict) or credential.get("type") != "public-key":
+            return fail("Некорректный ответ Passkey", 400)
+        credential_id = str(credential.get("id") or "")
+        if not credential_id or len(credential_id) > 1024:
+            return fail("Некорректный идентификатор Passkey", 400)
+        if db.query(AdminPasskey).filter_by(credential_id=credential_id).first():
+            return fail("Этот Passkey уже зарегистрирован", 409)
+        try:
+            rp_id, origin = passkeys.relying_party()
+            verified = passkeys.verify_registration(
+                credential=credential, expected_challenge=challenge, rp_id=rp_id, origin=origin,
+            )
+        except Exception:
+            logger.exception("WebAuthn registration verification failed for admin %s", g.user.id)
+            return fail("Passkey не прошёл проверку. Попробуйте зарегистрировать его ещё раз", 401)
+        response_data = credential.get("response") or {}
+        if not isinstance(response_data, dict):
+            return fail("Некорректный ответ Passkey", 400)
+        allowed_transports = {"usb", "nfc", "ble", "internal", "hybrid", "smart-card"}
+        raw_transports = body.get("transports") or []
+        if not isinstance(raw_transports, list):
+            raw_transports = []
+        transports = [value for value in raw_transports
+                      if isinstance(value, str) and value in allowed_transports]
+        label = str(body.get("name") or "Passkey").strip()[:120] or "Passkey"
+        totp_enabled, existing_keys = factor_state(db)
+        was_first_factor = not totp_enabled and not existing_keys
+        device_type = getattr(verified.credential_device_type, "value", verified.credential_device_type)
+        key = AdminPasskey(
+            user_id=g.user.id,
+            credential_id=passkeys.b64url_encode(verified.credential_id),
+            public_key=passkeys.b64url_encode(verified.credential_public_key),
+            sign_count=int(verified.sign_count or 0),
+            transports=transports,
+            device_type=str(device_type) if device_type is not None else None,
+            backed_up=bool(verified.credential_backed_up),
+            name=label,
+        )
+        db.add(key)
+        if was_first_factor:
+            # Регистрация требует user verification (PIN/биометрия); для первой привязки
+            # после проверенного Telegram-входа это и есть завершение MFA-настройки.
+            g.session.mfa_at = identity.utcnow()
+        identity.audit(db, g.user.id, "admin.passkey_registered", label, client_ip())
+        try:
+            db.commit()
+        except Exception:
+            db.rollback()
+            return fail("Не удалось сохранить Passkey. Возможно, он уже привязан", 409)
+        return jsonify({"ok": True, "name": label, "mfa_passed": was_first_factor})
+
+    @bp.post("/mfa/passkey/auth/options")
+    @api(limiter, auth="user")
+    def passkey_auth_options(db):
+        if not identity.is_admin(g.user):
+            return fail("Недостаточно прав", 403)
+        if not limiter.allow(f"passkey-auth:{g.user.id}", 6, 300):
+            return fail("Слишком много попыток. Подождите 5 минут", 429)
+        keys = db.query(AdminPasskey).filter_by(user_id=g.user.id).all()
+        if not keys:
+            return fail("У администратора пока нет зарегистрированных Passkey", 404)
+        try:
+            options, challenge, _, _ = passkeys.authentication_options(
+                credential_ids=[key.credential_id for key in keys],
+            )
+        except passkeys.PasskeyError as exc:
+            return fail(str(exc), 503)
+        except Exception:
+            logger.exception("Unable to create WebAuthn authentication options for admin %s", g.user.id)
+            return fail("Не удалось подготовить проверку Passkey", 503)
+        g.session.webauthn_challenge = challenge
+        g.session.webauthn_purpose = "authenticate"
+        g.session.webauthn_expires_at = identity.utcnow() + timedelta(minutes=5)
+        db.commit()
+        return jsonify({"ok": True, "options": options})
+
+    @bp.post("/mfa/passkey/auth/verify")
+    @api(limiter, auth="user")
+    def passkey_auth_verify(db):
+        if not identity.is_admin(g.user):
+            return fail("Недостаточно прав", 403)
+        if not limiter.allow(f"passkey-auth-verify:{g.user.id}", 8, 300):
+            return fail("Слишком много попыток. Подождите 5 минут", 429)
+        challenge = take_challenge(db, "authenticate")
+        db.commit()
+        if not challenge:
+            return fail("Запрос проверки истёк. Начните заново", 400)
+        body = request.get_json(silent=True)
+        if not isinstance(body, dict):
+            return fail("Некорректный ответ Passkey", 400)
+        credential = body.get("credential")
+        if not isinstance(credential, dict) or credential.get("type") != "public-key":
+            return fail("Некорректный ответ Passkey", 400)
+        credential_id = str(credential.get("id") or "")
+        if not credential_id or len(credential_id) > 1024:
+            return fail("Некорректный идентификатор Passkey", 400)
+        key = db.query(AdminPasskey).filter_by(
+            user_id=g.user.id, credential_id=credential_id,
+        ).first()
+        if key is None:
+            return fail("Этот Passkey не зарегистрирован для администратора", 401)
+        try:
+            rp_id, origin = passkeys.relying_party()
+            verified = passkeys.verify_authentication(
+                credential=credential, expected_challenge=challenge, rp_id=rp_id, origin=origin,
+                public_key=key.public_key, sign_count=key.sign_count,
+            )
+        except Exception:
+            logger.exception("WebAuthn authentication verification failed for admin %s", g.user.id)
+            return fail("Passkey не прошёл проверку", 401)
+        key.sign_count = int(verified.new_sign_count or 0)
+        key.last_used_at = identity.utcnow()
+        g.session.mfa_at = identity.utcnow()
+        identity.audit(db, g.user.id, "admin.passkey_passed", key.name, client_ip())
+        db.commit()
+        return jsonify({"ok": True})
+
+    @bp.get("/admin/passkeys")
+    @api(limiter, auth="admin")
+    def list_passkeys(db):
+        keys = db.query(AdminPasskey).filter_by(user_id=g.user.id).order_by(AdminPasskey.created_at.desc()).all()
+        totp_enabled, _ = factor_state(db)
+        return jsonify({"ok": True, "totp_enabled": totp_enabled, "passkeys": [
+            {"id": key.id, "name": key.name, "created_at": key.created_at.isoformat() if key.created_at else None,
+             "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None,
+             "device_type": key.device_type, "backed_up": bool(key.backed_up)} for key in keys
+        ]})
+
+    @bp.post("/admin/passkeys/<int:key_id>/delete")
+    @api(limiter, auth="user")
+    def delete_passkey(db, key_id: int):
+        if not identity.is_admin(g.user) or not mfa_passed():
+            return fail("Подтвердите вход перед изменением Passkey", 403)
+        key = db.query(AdminPasskey).filter_by(id=key_id, user_id=g.user.id).first()
+        if key is None:
+            return fail("Passkey не найден", 404)
+        totp_enabled, keys = factor_state(db)
+        if len(keys) <= 1 and not totp_enabled:
+            return fail("Нельзя удалить последний способ входа. Сначала добавьте другой Passkey или настройте TOTP", 409)
+        name = key.name
+        db.delete(key)
+        identity.audit(db, g.user.id, "admin.passkey_deleted", name, client_ip())
         db.commit()
         return jsonify({"ok": True})
 

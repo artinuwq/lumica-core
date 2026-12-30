@@ -11,7 +11,7 @@ from pathlib import Path
 
 from flask import Blueprint, g, jsonify, make_response, redirect, request, send_file
 
-from lumica.domain.models import SupportAttachment, SupportCredential, SupportMessage, SupportTicket, User
+from lumica.domain.models import AdminPasskey, SupportAttachment, SupportCredential, SupportMessage, SupportTicket, User
 from lumica.infra.db import SessionLocal
 from lumica.services.support import identity, oidc, security, tickets
 
@@ -162,10 +162,21 @@ def register_support_web_routes(app, limiter: security.RateLimiter) -> None:
             data["is_admin"] = admin
             if admin:
                 row = identity.mfa_row(db, g.user.id)
+                passkey_count = db.query(AdminPasskey).filter_by(user_id=g.user.id).count()
                 passed = identity.as_utc(g.session.mfa_at)
-                data["mfa"] = {"passed": bool(passed and identity.utcnow() - passed <= MFA_TTL),
-                               "enrolled": bool(row and row.confirmed),
-                               "can_enroll": g.session.method == "telegram"}
+                has_totp = bool(row and row.confirmed)
+                has_factor = has_totp or passkey_count > 0
+                mfa_passed = bool(passed and identity.utcnow() - passed <= MFA_TTL)
+                initial_telegram_setup = not has_factor and g.session.method == "telegram"
+                data["mfa"] = {
+                    "passed": mfa_passed,
+                    "enrolled": has_factor,
+                    "totp_enrolled": has_totp,
+                    "totp_pending": bool(row and not row.confirmed),
+                    "can_enroll": initial_telegram_setup or mfa_passed,
+                    "passkey_count": passkey_count,
+                    "can_enroll_passkey": initial_telegram_setup or mfa_passed,
+                }
         return jsonify(data)
 
     @bp.post("/api/web/login")

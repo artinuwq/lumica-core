@@ -711,6 +711,9 @@ class WebSession(Base, TimestampMixin):
     guest_ticket_id = Column(Integer, ForeignKey("support_tickets.id", ondelete="CASCADE"), nullable=True)
     method = Column(String, nullable=False)  # telegram | support_key | claim | guest
     mfa_at = Column(DateTime(timezone=True), nullable=True)
+    webauthn_challenge = Column(String(128), nullable=True)
+    webauthn_purpose = Column(String(24), nullable=True)
+    webauthn_expires_at = Column(DateTime(timezone=True), nullable=True)
     expires_at = Column(DateTime(timezone=True), nullable=False)
 
 
@@ -762,6 +765,23 @@ class AdminMfa(Base, TimestampMixin):
     secret_enc = Column(String, nullable=False)
     confirmed = Column(Boolean, nullable=False, default=False, server_default=text("0"))
     last_step = Column(Integer, nullable=False, default=0, server_default=text("0"))
+
+
+class AdminPasskey(Base, TimestampMixin):
+    """Публичный ключ WebAuthn администратора; приватный ключ остаётся у аутентификатора."""
+    __tablename__ = "admin_passkeys"
+    __table_args__ = (Index("ix_admin_passkeys_user", "user_id"),)
+
+    id = Column(Integer, primary_key=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    credential_id = Column(String(1024), nullable=False, unique=True)
+    public_key = Column(Text, nullable=False)
+    sign_count = Column(BigInteger, nullable=False, default=0, server_default=text("0"))
+    transports = Column(JSON, nullable=True)
+    device_type = Column(String(32), nullable=True)
+    backed_up = Column(Boolean, nullable=False, default=False, server_default=text("0"))
+    name = Column(String(120), nullable=False, default="Passkey", server_default=text("'Passkey'"))
+    last_used_at = Column(DateTime(timezone=True), nullable=True)
 
 
 class AccountClaim(Base, TimestampMixin):

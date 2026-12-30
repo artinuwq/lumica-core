@@ -187,3 +187,137 @@ def test_id_token_validation(monkeypatch):
     for patch in ({"aud": "43"}, {"exp": now - 1}, {"iss": "https://evil"}):
         with pytest.raises(jwt.InvalidTokenError):
             oidc.verify_id_token(jwt.encode({**claims, **patch}, private, algorithm="RS256"), private.public_key())
+
+
+def _install_fake_webauthn(monkeypatch):
+    import base64
+    import json
+    import types
+    from types import SimpleNamespace
+
+    def b64url(value):
+        return base64.urlsafe_b64encode(value).decode().rstrip("=")
+
+    webauthn = types.ModuleType("webauthn")
+    webauthn.__path__ = []
+    webauthn.generate_registration_options = lambda **kwargs: SimpleNamespace(challenge=b"register-challenge")
+    webauthn.generate_authentication_options = lambda **kwargs: SimpleNamespace(challenge=b"authenticate-challenge")
+    webauthn.verify_registration_response = lambda **kwargs: SimpleNamespace(
+        credential_id=b"credential-id", credential_public_key=b"public-key", sign_count=0,
+        credential_device_type=SimpleNamespace(value="multi_device"), credential_backed_up=True,
+    )
+    webauthn.verify_authentication_response = lambda **kwargs: SimpleNamespace(new_sign_count=1)
+    webauthn.base64url_to_bytes = lambda value: base64.urlsafe_b64decode(value + "=" * (-len(value) % 4))
+
+    helpers = types.ModuleType("webauthn.helpers")
+    helpers.__path__ = []
+    helpers.options_to_json = lambda options: json.dumps({
+        "challenge": b64url(options.challenge), "rp": {"id": "lumica.example", "name": "Lumica"},
+        "user": {"id": b64url(b"admin"), "name": "admin", "displayName": "Admin"},
+        "pubKeyCredParams": [],
+    })
+    structs = types.ModuleType("webauthn.helpers.structs")
+    structs.AuthenticatorSelectionCriteria = lambda **kwargs: kwargs
+    structs.ResidentKeyRequirement = SimpleNamespace(REQUIRED="required")
+    structs.UserVerificationRequirement = SimpleNamespace(REQUIRED="required")
+    structs.PublicKeyCredentialDescriptor = lambda **kwargs: kwargs
+    helpers.structs = structs
+    webauthn.helpers = helpers
+
+    monkeypatch.setitem(sys.modules, "webauthn", webauthn)
+    monkeypatch.setitem(sys.modules, "webauthn.helpers", helpers)
+    monkeypatch.setitem(sys.modules, "webauthn.helpers.structs", structs)
+    monkeypatch.setattr("lumica.services.support.passkeys.oidc.site_url",
+                        lambda: "https://lumica.example")
+
+
+def test_admin_passkey_can_replace_totp_prompt_and_cannot_lock_out_admin(app, monkeypatch):
+    from lumica.domain.models import AdminPasskey
+
+    _install_fake_webauthn(monkeypatch)
+    user_id, support_id, key = make_user("admin")
+    client, headers, _ = login(app, support_id, key)
+    token = client.get_cookie("lumica_web").value
+    with SessionLocal() as db:
+        web_session = identity.find_session(db, token)
+        web_session.method = "telegram"  # проверенный Telegram-вход для первичной регистрации
+        db.commit()
+
+    options = client.post("/api/web/mfa/passkey/register/options", json={}, headers=headers)
+    assert options.status_code == 200, options.json
+    credential_id = "Y3JlZGVudGlhbC1pZA"
+    created = client.post("/api/web/mfa/passkey/register/verify", json={
+        "name": "Ноутбук", "credential": {
+            "id": credential_id, "rawId": credential_id, "type": "public-key",
+            "response": {},
+        }, "transports": ["internal"],
+    }, headers=headers)
+    assert created.status_code == 200, created.json
+    replayed = client.post("/api/web/mfa/passkey/register/verify", json={
+        "name": "Ноутбук", "credential": {
+            "id": credential_id, "rawId": credential_id, "type": "public-key",
+            "response": {},
+        }, "transports": ["internal"],
+    }, headers=headers)
+    assert replayed.status_code == 400  # challenge одноразовый
+    assert client.get("/api/web/session").json["mfa"]["passed"] is True
+    with SessionLocal() as db:
+        stored = db.query(AdminPasskey).filter_by(user_id=user_id).one()
+        stored_id = stored.id
+        assert stored.name == "Ноутбук"
+        assert stored.public_key
+        web_session = identity.find_session(db, token)
+        web_session.mfa_at = None
+        db.commit()
+
+    # Telegram как основной вход не должен позволять сбросить MFA,
+    # когда у администратора уже есть Passkey.
+    session_data = client.get("/api/web/session").json["mfa"]
+    assert session_data["can_enroll"] is False
+    assert client.post("/api/web/mfa/setup", json={}, headers=headers).status_code == 403
+
+    auth_options = client.post("/api/web/mfa/passkey/auth/options", json={}, headers=headers)
+    assert auth_options.status_code == 200, auth_options.json
+    authenticated = client.post("/api/web/mfa/passkey/auth/verify", json={
+        "credential": {"id": credential_id, "rawId": credential_id, "type": "public-key",
+                       "response": {"authenticatorData": "YQ", "clientDataJSON": "Yg", "signature": "Yw"}},
+    }, headers=headers)
+    assert authenticated.status_code == 200, authenticated.json
+    assert client.get("/api/web/admin/tickets").status_code == 200
+
+    # Последний Passkey нельзя удалить, пока не настроен резервный фактор TOTP.
+    deleted = client.post(f"/api/web/admin/passkeys/{stored_id}/delete", json={}, headers=headers)
+    assert deleted.status_code == 409
+
+
+def test_totp_remains_valid_backup_and_allows_adding_passkey(app, monkeypatch):
+    from lumica.domain.models import AdminPasskey
+
+    _install_fake_webauthn(monkeypatch)
+    user_id, support_id, key = make_user("admin")
+    client, headers, _ = login(app, support_id, key)
+    with SessionLocal() as db:
+        secret = identity.start_mfa(db, user_id)
+        db.commit()
+
+    # Первичная настройка через support key завершается кодом из приложения.
+    pending = client.get("/api/web/session").json["mfa"]
+    assert pending["totp_pending"] is True
+    code = security.totp_at(secret, int(time.time() // 30))
+    verified = client.post("/api/web/mfa/verify", json={"code": code}, headers=headers)
+    assert verified.status_code == 200, verified.json
+    assert client.get("/api/web/admin/tickets").status_code == 200
+
+    # При подтверждённом TOTP администратор может добавить Passkey как второй фактор.
+    options = client.post("/api/web/mfa/passkey/register/options", json={}, headers=headers)
+    assert options.status_code == 200, options.json
+    credential_id = "Y3JlZGVudGlhbC1pZA"
+    created = client.post("/api/web/mfa/passkey/register/verify", json={
+        "name": "Резервный ключ", "credential": {
+            "id": credential_id, "rawId": credential_id, "type": "public-key",
+            "response": {},
+        }, "transports": ["internal"],
+    }, headers=headers)
+    assert created.status_code == 200, created.json
+    with SessionLocal() as db:
+        assert db.query(AdminPasskey).filter_by(user_id=user_id).count() == 1

@@ -282,27 +282,203 @@
             ticket.status === "closed" ? h("p", {}, "Обращение закрыто.") : replyForm(`/api/web/tickets/${id}/messages`)];
     }
 
-    // ------------------------------------------------------------ админ-панель
+    // ------------------------------------------------------------ админ-панель / Passkey
+    function fromBase64Url(value) {
+        const normalized = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+        const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+        return Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer;
+    }
+
+    function toBase64Url(value) {
+        const bytes = new Uint8Array(value);
+        let binary = "";
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    }
+
+    function decodePublicKeyOptions(options) {
+        const decoded = { ...options, challenge: fromBase64Url(options.challenge) };
+        if (options.user) decoded.user = { ...options.user, id: fromBase64Url(options.user.id) };
+        for (const key of ["allowCredentials", "excludeCredentials"]) {
+            if (Array.isArray(options[key])) {
+                decoded[key] = options[key].map((item) => ({ ...item, id: fromBase64Url(item.id) }));
+            }
+        }
+        return decoded;
+    }
+
+    function credentialToJSON(credential) {
+        const response = credential.response;
+        const payload = {
+            id: credential.id,
+            rawId: toBase64Url(credential.rawId),
+            type: credential.type,
+            response: {},
+        };
+        for (const key of ["clientDataJSON", "attestationObject", "authenticatorData", "signature", "userHandle"]) {
+            if (response[key]) payload.response[key] = toBase64Url(response[key]);
+        }
+        if (typeof response.getTransports === "function") payload.transports = response.getTransports();
+        return payload;
+    }
+
+    function requirePasskeySupport() {
+        if (!window.isSecureContext || !navigator.credentials || !window.PublicKeyCredential) {
+            throw new Error("Passkey доступен в современном браузере на HTTPS. Откройте Lumica по защищённому адресу.");
+        }
+    }
+
+    async function registerPasskey(name) {
+        requirePasskeySupport();
+        const data = await call("/api/web/mfa/passkey/register/options", {});
+        const credential = await navigator.credentials.create({ publicKey: decodePublicKeyOptions(data.options) });
+        if (!credential) throw new Error("Регистрация Passkey отменена");
+        const payload = credentialToJSON(credential);
+        const transports = payload.transports || [];
+        delete payload.transports;
+        await call("/api/web/mfa/passkey/register/verify", {
+            credential: payload, transports, name: String(name || "Passkey").trim().slice(0, 120),
+        });
+    }
+
+    async function authenticatePasskey() {
+        requirePasskeySupport();
+        const data = await call("/api/web/mfa/passkey/auth/options", {});
+        const credential = await navigator.credentials.get({ publicKey: decodePublicKeyOptions(data.options) });
+        if (!credential) throw new Error("Проверка Passkey отменена");
+        await call("/api/web/mfa/passkey/auth/verify", { credential: credentialToJSON(credential) });
+    }
+
+    async function totpSetupBlock(container) {
+        try {
+            const data = await call("/api/web/mfa/setup", {});
+            const verify = form("Подтвердить TOTP", async (_, values) => {
+                await call("/api/web/mfa/verify", values);
+                await route();
+            }, field("Код из приложения, 6 цифр", "code", {
+                required: true, inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6,
+            }));
+            container.replaceChildren(
+                h("p", {}, "Добавьте секрет в приложение-аутентификатор:"),
+                h("p", { class: "secret" }, data.secret),
+                h("a", { href: data.uri }, "Открыть в приложении"), verify,
+            );
+        } catch (err) {
+            container.replaceChildren(h("p", { class: "error" }, err.message));
+        }
+    }
+
     async function mfaView(title = "Подтвердите вход") {
         const setup = h("div", {});
-        const start = async () => {
-            try {
-                const data = await call("/api/web/mfa/setup", {});
-                setup.replaceChildren(h("p", {}, "Добавьте ключ в приложение-аутентификатор:"),
-                    h("p", { class: "secret" }, data.secret), h("a", { href: data.uri }, "Открыть в приложении"));
-            } catch (err) {
-                setup.replaceChildren(h("p", { class: "error" }, err.message));
-            }
-        };
-        const hint = session.mfa.enrolled ? null : session.mfa.can_enroll
-            ? h("button", { type: "button", onclick: start }, "Настроить аутентификатор")
-            : h("p", {}, "Первая настройка: войдите через Telegram или выполните scripts/support_mfa.py на сервере.");
-        return [h("h1", {}, title), hint, setup,
-            form("Подтвердить", async (_, v) => {
-                await call("/api/web/mfa/verify", v);
+        const passkeyMessage = h("p", { class: "meta", role: "status" });
+        const passkeyName = h("input", { value: "Этот компьютер", maxlength: 120, "aria-label": "Название Passkey" });
+        const startTotp = async () => totpSetupBlock(setup);
+        const hint = session.mfa.totp_enrolled ? null : session.mfa.can_enroll
+            ? h("button", { type: "button", onclick: startTotp }, "Настроить TOTP")
+            : null;
+        const controls = [];
+        if (session.mfa.passkey_count > 0) {
+            controls.push(h("button", { type: "button", onclick: async (event) => {
+                const button = event.currentTarget;
+                button.disabled = true;
+                passkeyMessage.textContent = "Ожидаю подтверждение Passkey…";
+                try {
+                    await authenticatePasskey();
+                    await route();
+                } catch (err) {
+                    passkeyMessage.textContent = err.message;
+                } finally { button.disabled = false; }
+            } }, "Подтвердить с Passkey"));
+        }
+        if (session.mfa.can_enroll_passkey) {
+            controls.push(passkeyName, h("button", { type: "button", onclick: async (event) => {
+                const button = event.currentTarget;
+                button.disabled = true;
+                passkeyMessage.textContent = "Подтвердите создание Passkey на устройстве…";
+                try {
+                    await registerPasskey(passkeyName.value);
+                    await route();
+                } catch (err) {
+                    passkeyMessage.textContent = err.message;
+                } finally { button.disabled = false; }
+            } }, "Добавить Passkey"));
+        }
+        const setupRequired = !session.mfa.totp_enrolled && !session.mfa.totp_pending
+            && session.mfa.passkey_count === 0 && !session.mfa.can_enroll && !session.mfa.can_enroll_passkey
+            ? h("p", { class: "error" }, "Для первого включения MFA войдите через Telegram или выполните scripts/support_mfa.py на сервере.")
+            : null;
+        const totpForm = session.mfa.totp_enrolled || session.mfa.totp_pending
+            ? form("Подтвердить TOTP", async (_, values) => {
+                await call("/api/web/mfa/verify", values);
                 await route();
-            }, field("Код из приложения, 6 цифр", "code",
-                { required: true, inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6 }))];
+            }, field("Код из приложения, 6 цифр", "code", {
+                required: true, inputmode: "numeric", autocomplete: "one-time-code", maxlength: 6,
+            })) : null;
+        return [
+            h("h1", {}, title),
+            h("p", { class: "meta" }, "Подтвердите вход одним из настроенных факторов безопасности."),
+            setupRequired, hint, setup,
+            h("section", { class: "panel" },
+                h("h2", {}, "Passkey"),
+                h("p", { class: "meta" }, "Windows Hello, Touch ID, Face ID или аппаратный ключ безопасности."),
+                controls, passkeyMessage),
+            totpForm,
+        ];
+    }
+
+    async function securityView() {
+        const data = await call("/api/web/admin/passkeys");
+        const name = h("input", { value: "Этот компьютер", maxlength: 120, "aria-label": "Название Passkey" });
+        const status = h("p", { class: "meta", role: "status" });
+        const addButton = h("button", { type: "button", onclick: async (event) => {
+            const button = event.currentTarget;
+            button.disabled = true;
+            status.textContent = "Подтвердите создание Passkey на устройстве…";
+            try {
+                await registerPasskey(name.value);
+                await route();
+            } catch (err) {
+                status.textContent = err.message;
+            } finally { button.disabled = false; }
+        } }, "Добавить Passkey");
+        const rows = data.passkeys.length ? data.passkeys.map((key) => {
+            const remove = h("button", { type: "button", onclick: async (event) => {
+                if (!window.confirm(`Удалить Passkey «${key.name}»?`)) return;
+                const button = event.currentTarget;
+                button.disabled = true;
+                try {
+                    await call(`/api/web/admin/passkeys/${key.id}/delete`, {});
+                    await route();
+                } catch (err) {
+                    status.textContent = err.message;
+                    button.disabled = false;
+                }
+            } }, "Удалить");
+            return h("div", { class: "row" },
+                h("strong", {}, key.name),
+                h("span", { class: "meta" }, `Добавлен: ${when(key.created_at)}${key.last_used_at ? ` · Использован: ${when(key.last_used_at)}` : ""}`),
+                remove);
+        }) : [h("p", { class: "meta" }, "Passkey пока не зарегистрированы.")];
+        const totpArea = h("div", {});
+        if (data.totp_enabled) {
+            totpArea.append(h("p", {}, "TOTP включён — он остаётся резервным способом подтверждения."));
+        } else {
+            const setupTotp = h("button", { type: "button", onclick: async (event) => {
+                const button = event.currentTarget;
+                button.disabled = true;
+                await totpSetupBlock(totpArea);
+                button.remove();
+            } }, "Настроить резервный TOTP");
+            totpArea.append(h("p", {}, "TOTP не настроен. Рекомендуется добавить его как резервный способ."), setupTotp);
+        }
+        return [
+            h("h1", {}, "Безопасность администратора"),
+            h("section", { class: "panel" },
+                h("h2", {}, "Passkey"),
+                h("p", { class: "meta" }, "Ключи хранятся на ваших устройствах. Lumica сохраняет только публичные данные для проверки подписи."),
+                name, addButton, status, ...rows),
+            h("section", { class: "panel" }, h("h2", {}, "Резервный способ"), totpArea),
+        ];
     }
 
     async function adminListView() {
@@ -397,7 +573,8 @@
         const items = [];
         if (location.pathname.startsWith("/admin_panel")) {
             items.push(link("/admin_panel", "Обращения"), link("/admin_panel/users", "Пользователи"),
-                link("/admin_panel/log", "Журнал"), link("/tickets", "Обычный режим"));
+                link("/admin_panel/log", "Журнал"), link("/admin_panel/security", "Безопасность"),
+                link("/tickets", "Обычный режим"));
         } else {
             if (session.user) items.push(link("/tickets", "Мои обращения"));
             if (session.is_admin) items.push(link("/admin_panel", "Админка"));
@@ -422,6 +599,7 @@
             if ((match = path.match(/^\/admin_panel\/users\/(\d+)$/))) return userView(match[1]);
             if (path === "/admin_panel/users") return usersView();
             if (path === "/admin_panel/log") return logView();
+            if (path === "/admin_panel/security") return securityView();
             return adminListView();
         }
         if (path === "/tickets/new") return newTicketView();
