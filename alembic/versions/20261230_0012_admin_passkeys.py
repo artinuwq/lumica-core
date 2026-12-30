@@ -1,15 +1,15 @@
 """Admin WebAuthn passkeys and one-time per-session challenges.
 
-Revision ID: 20261230_0011
-Revises: 20261230_0010
+Revision ID: 20261230_0012
+Revises: 20261230_0011
 """
 
 from alembic import op
 import sqlalchemy as sa
 from sqlalchemy import inspect
 
-revision = "20261230_0011"
-down_revision = "20261230_0010"
+revision = "20261230_0012"
+down_revision = "20261230_0011"
 branch_labels = None
 depends_on = None
 
