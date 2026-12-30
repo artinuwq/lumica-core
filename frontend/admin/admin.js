@@ -21,6 +21,9 @@
     const USER_PRIVACY_KEY = "lumica.admin.users.hide-identifiers";
     let hideUserIdentifiers = false;
     try { hideUserIdentifiers = sessionStorage.getItem(USER_PRIVACY_KEY) === "1"; } catch (_) { /* хранилище недоступно */ }
+    const APPLICATIONS_HIDDEN_KEY = "lumica.admin.applications.hidden";
+    let applicationsHidden = false;
+    try { applicationsHidden = localStorage.getItem(APPLICATIONS_HIDDEN_KEY) === "1"; } catch (_) { /* хранилище недоступно */ }
 
     const $ = (selector, root = document) => root.querySelector(selector);
     const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
@@ -628,8 +631,10 @@
     async function pageApplications() {
         const data = await request("/api/admin/applications");
         const items = data.applications || [];
-        const rows = items.map((item) => `<tr><td><strong>${esc(item.full_name || item.tg_name || `Заявка #${item.id}`)}</strong><small>${item.username ? `@${esc(item.username)}` : `Telegram ID ${esc(item.telegram_id || "—")}`}</small></td><td>${esc(item.subscription_type || item.type || "—")}</td><td>${fmtDate(item.created_at, true)}</td><td>${badge(item.status || "—", ["approved", "accepted"].includes(item.status) ? "success" : ["rejected", "cancelled"].includes(item.status) ? "danger" : "warning")}</td><td>${item.status === "pending" || item.status === "new" ? `<div class="button-row"><button class="button small primary" data-action="approve-application" data-id="${item.id}">Одобрить</button><button class="button small danger" data-action="reject-application" data-id="${item.id}">Отклонить</button></div>` : "—"}</td></tr>`).join("");
-        workspace.innerHTML = `${pageHeader("Заявки", "Заявки на подключение из Telegram. Решение синхронизируется с ботом.", `<span class="muted">Всего: ${items.length}</span>`)}${panel("Все заявки", table(["Заявитель", "Тип", "Создана", "Статус", "Действия"], rows, "Заявок пока нет"))}`;
+        const rows = applicationsHidden ? "" : items.map((item) => `<tr><td><strong>${esc(item.full_name || item.tg_name || `Заявка #${item.id}`)}</strong><small>${item.username ? `@${esc(item.username)}` : `Telegram ID ${esc(item.telegram_id || "—")}`}</small></td><td>${esc(item.subscription_type || item.type || "—")}</td><td>${fmtDate(item.created_at, true)}</td><td>${badge(item.status || "—", ["approved", "accepted"].includes(item.status) ? "success" : ["rejected", "cancelled"].includes(item.status) ? "danger" : "warning")}</td><td>${item.status === "pending" || item.status === "new" ? `<div class="button-row"><button class="button small primary" data-action="approve-application" data-id="${item.id}">Одобрить</button><button class="button small danger" data-action="reject-application" data-id="${item.id}">Отклонить</button></div>` : "—"}</td></tr>`).join("");
+        const hiddenBody = `<div class="applications-hidden-state"><span aria-hidden="true">◉</span><strong>Заявки скрыты</strong><small>Нажмите «Показать заявки», чтобы открыть список.</small></div>`;
+        const visibilityButton = `<button type="button" class="button small secondary" data-action="toggle-applications-visibility" aria-pressed="${applicationsHidden}">${applicationsHidden ? "Показать заявки" : "Скрыть заявки"}</button>`;
+        workspace.innerHTML = `${pageHeader("Заявки", "Заявки на подключение из Telegram. Решение синхронизируется с ботом.", `<span class="muted">Всего: ${items.length}</span>${visibilityButton}`)}${panel("Все заявки", applicationsHidden ? hiddenBody : table(["Заявитель", "Тип", "Создана", "Статус", "Действия"], rows, "Заявок пока нет"))}`;
     }
 
     async function pagePayments() {
@@ -884,6 +889,11 @@
             state.session = null; state.csrf = ""; await loadSession();
         } else if (action === "users-search") await pageUsers($("#users-filter")?.value || "");
         else if (action === "users-reset") { state.userFilters = { status: "", type: "", online: false }; await pageUsers($("#users-filter")?.value || ""); }
+        else if (action === "toggle-applications-visibility") {
+            applicationsHidden = !applicationsHidden;
+            try { localStorage.setItem(APPLICATIONS_HIDDEN_KEY, applicationsHidden ? "1" : "0"); } catch (_) { /* хранилище недоступно */ }
+            await pageApplications();
+        }
         else if (action === "toggle-freeze") {
             const frozen = element.dataset.frozen !== "1";
             if (!confirm(frozen ? "Заморозить подписку и связанные подключения?" : "Разморозить подписку и связанные подключения?")) return;

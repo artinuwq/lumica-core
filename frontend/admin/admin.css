@@ -158,6 +158,10 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .filter-chip-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted-2); }
 .filter-chip.active .filter-chip-dot { background: var(--green); box-shadow: 0 0 9px rgba(87,214,160,.55); }
 .privacy-chip { margin-left: auto; }
+.applications-hidden-state { min-height: 150px; display: grid; align-content: center; justify-items: center; gap: 7px; color: var(--muted); text-align: center; }
+.applications-hidden-state > span { width: 38px; height: 38px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 13px; color: var(--purple); background: rgba(58,130,237,.1); font-size: 19px; }
+.applications-hidden-state strong { color: var(--text); font-size: 12px; }
+.applications-hidden-state small { font-size: 10px; }
 @media (max-width: 680px) {
     .users-toolbar { align-items: stretch; }
     .users-toolbar .toolbar-left { flex-wrap: nowrap; }
