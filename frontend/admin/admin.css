@@ -173,6 +173,14 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .chart-box h4 { margin: 0; font-size: 11px; }
 .chart-box svg { display: block; width: 100%; height: 125px; margin-top: 8px; overflow: visible; }
 .chart-empty { height: 125px; display: grid; place-items: center; color: var(--muted-2); font-size: 10px; }
+.settings-tabs { display: flex; gap: 5px; width: max-content; max-width: 100%; margin: 0 0 16px; padding: 4px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.025); }
+.settings-tabs button { padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; }
+.settings-tabs button.active { color: var(--text); background: rgba(139,183,250,.14); }
+.version-state { margin: 0 0 12px; }
+.update-wait { min-height: 240px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.update-wait h3 { margin: 16px 0 6px; }
+.update-wait p { max-width: 440px; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.update-wait small { color: var(--muted-2); }
 .data-list { display: grid; gap: 8px; }
 .data-row { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 11px 0; border-bottom: 1px solid rgba(165,190,227,.08); }
 .data-row:last-child { border-bottom: 0; }

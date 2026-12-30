@@ -13,6 +13,8 @@
         userFilters: { status: "", type: "", online: false },
         lastUpdated: null,
         busy: false,
+        settingsTab: "general",
+        updateWaiting: false,
     };
 
     const $ = (selector, root = document) => root.querySelector(selector);
@@ -701,19 +703,104 @@
         target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
-    async function pageSettings() {
+    function settingsTabs(active) {
+        return `<div class="settings-tabs" role="tablist" aria-label="Разделы настроек"><button type="button" class="${active === "general" ? "active" : ""}" data-settings-tab="general" role="tab" aria-selected="${active === "general"}">Общие</button><button type="button" class="${active === "version" ? "active" : ""}" data-settings-tab="version" role="tab" aria-selected="${active === "version"}">Версия</button></div>`;
+    }
+
+    async function pageSettings(tab = state.settingsTab || "general") {
+        state.settingsTab = tab;
+        if (tab === "version") {
+            await pageVersionSettings();
+            return;
+        }
         const [subscription, session, security] = await Promise.all([
             request("/api/admin/subscription-settings").catch(() => ({})),
             publicRequest("/api/web/session"),
             publicRequest("/api/web/admin/passkeys").catch(() => null),
         ]);
-        workspace.innerHTML = `${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}<div class="button-row">${soonButton("Общие")}${soonButton("Уведомления")}${soonButton("Интеграции")}${soonButton("О приложении")}</div>
-            <div class="grid two-col">
+        workspace.innerHTML = `${settingsTabs("general")}${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}<div class="grid two-col">
                 ${panel("Поддержка и описание подписки", `<form id="settings-form" class="form-grid"><label class="form-field full"><span class="field-label">Ссылка на поддержку</span><input class="field" name="support_url" value="${esc(subscription.support_url || "")}" placeholder="https://t.me/..."></label><label class="form-field full"><span class="field-label">Описание мульти-подписки</span><textarea class="textarea" name="description">${esc(subscription.description || "")}</textarea></label><div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}
                 ${panel("Интеграции", `<div class="data-list"><div class="data-row"><div><strong>Telegram Login · OpenID Connect</strong><small>Проверка состояния интеграции по текущей веб-сессии</small></div>${badge(session.telegram_login ? "Настроен" : "Не настроен", session.telegram_login ? "success" : "warning")}</div><div class="data-row"><div><strong>Время последней сессии</strong><small>Авторизация администратора</small></div><div class="data-row-value">${fmtDate(new Date(), true)}</div></div><div class="data-row"><div><strong>Многофакторная защита</strong><small>Обязательная проверка для веб-админки</small></div>${badge(session.mfa?.passed ? "Подтверждена" : "Не подтверждена", session.mfa?.passed ? "success" : "danger")}</div></div>`)}
                 ${panel("Безопасность администратора", `${security ? `<div class="data-list">${(security.passkeys || []).map((key) => `<div class="data-row"><div><strong>${esc(key.name || "Passkey")}</strong><small>Добавлен: ${fmtDate(key.created_at, true)}${key.last_used_at ? ` · Последнее использование: ${fmtDate(key.last_used_at, true)}` : ""}</small></div><button class="button small danger" data-action="delete-passkey" data-id="${Number(key.id)}">Удалить</button></div>`).join("") || '<div class="empty-state">Passkey пока не зарегистрированы</div>'}</div><div class="form-grid mt-16"><label class="form-field"><span class="field-label">Название нового Passkey</span><input class="field" id="passkey-name-settings" maxlength="120" value="Этот компьютер"></label><div class="form-field form-actions"><button class="button secondary" data-action="register-passkey-settings">Добавить Passkey</button></div></div><div class="notice mt-12">${security.totp_enabled ? "TOTP включён и остаётся резервным способом." : "TOTP не настроен. Можно добавить его как резервный способ."}</div>${!security.totp_enabled ? '<button class="button ghost mt-12" data-action="mfa-setup">Настроить резервный TOTP</button>' : ""}` : '<div class="notice warning">Управление Passkey пока недоступно: обнови backend до версии с поддержкой WebAuthn.</div>'}<p class="muted mt-12">Passkey подтверждаются браузером через WebAuthn. На сервере хранятся публичные данные ключа, а не биометрия или приватный ключ.</p><button class="button danger mt-12" data-action="logout">Завершить сессию</button>`)}
                 ${panel("Информация о веб-версии", `<div class="notice">Это отдельная desktop/web-версия. Существующий Telegram Mini App и его мобильные экраны не используются этой страницей.</div><p class="muted mt-12">Секреты Telegram, Bot Token и секреты панелей остаются на backend.</p>`)}
             </div>`;
+    }
+
+    function renderVersionWait(message = "Происходит обновление. Подождите, сервер перезапускается…") {
+        state.updateWaiting = true;
+        workspace.innerHTML = `${pageHeader("Обновление Lumica", "Оставьте эту страницу открытой. Админка вернётся автоматически после запуска сервера.")}<section class="panel update-wait"><span class="spinner"></span><h3>Происходит обновление</h3><p>${esc(message)}</p><small id="update-wait-status">Ожидаем перезапуск сервера…</small></section>`;
+    }
+
+    async function pageVersionSettings() {
+        if (state.updateWaiting) {
+            renderVersionWait();
+            return;
+        }
+        workspace.innerHTML = `${settingsTabs("version")}${pageHeader("Версия Lumica", "Проверка установленной версии и обновление сервера.")}<section class="panel"><div class="empty-state"><span class="spinner"></span> Проверяем доступную версию…</div></section>`;
+        try {
+            const response = await request("/api/update/status");
+            const data = response.data || {};
+            const canUpdate = !data.network_error && !data.dirty && !data.up_to_date && Boolean(data.local_sha && data.remote_sha);
+            const stateLabel = data.network_error ? "Нет связи с репозиторием" : data.dirty ? "Есть локальные изменения" : data.up_to_date ? "Установлена последняя версия" : canUpdate ? "Доступно обновление" : "Статус не определён";
+            const tone = data.network_error || data.dirty ? "warning" : data.up_to_date ? "success" : canUpdate ? "success" : "neutral";
+            const last = data.last_result;
+            workspace.innerHTML = `${settingsTabs("version")}${pageHeader("Версия Lumica", "Проверка установленной версии и обновление сервера.")}<div class="grid two-col">${panel("Установленная версия", `<div class="version-state">${badge(stateLabel, tone)}</div><div class="data-list"><div class="data-row"><div><strong>Сейчас</strong></div><div class="data-row-value">${esc(data.local_version || "Неизвестно")}</div></div><div class="data-row"><div><strong>Доступна</strong>${data.remote_subject ? `<small>${esc(data.remote_subject)}</small>` : ""}</div><div class="data-row-value">${esc(data.remote_version || "Не удалось определить")}</div></div><div class="data-row"><div><strong>Ветка</strong></div><div class="data-row-value">${esc(data.branch || "—")}</div></div></div>${data.dirty ? '<div class="notice warning mt-12">Обновление недоступно: в отслеживаемых файлах есть локальные изменения. Сначала сохраните их.</div>' : ""}${data.network_error ? `<div class="notice warning mt-12">${esc(data.message || "Не удалось проверить репозиторий.")}</div>` : ""}<div class="button-row mt-16"><button class="button primary" data-action="start-update" ${canUpdate ? "" : "disabled"}>Обновить сервер</button><button class="button secondary" data-action="check-version">Проверить ещё раз</button></div>`) }${panel("Последнее обновление", last ? `<div class="notice ${last.success ? "" : "warning"}">${esc(last.message || "Результат обновления сохранён.")}</div><p class="muted mt-12">${fmtDate(last.finished_at, true)}</p>` : '<div class="empty-state">Истории обновлений пока нет.</div>')}</div>`;
+        } catch (error) {
+            workspace.innerHTML = `${settingsTabs("version")}${pageHeader("Версия Lumica", "Проверка установленной версии и обновление сервера.")}<section class="panel"><div class="notice warning">${esc(error.message || "Не удалось проверить версию.")}</div><button class="button secondary mt-12" data-action="check-version">Повторить проверку</button></section>`;
+        }
+    }
+
+    async function waitForUpdate(startSha) {
+        const startedAt = Date.now();
+        while (state.updateWaiting) {
+            await new Promise((resolve) => window.setTimeout(resolve, 3000));
+            if (!state.updateWaiting) return;
+            try {
+                const response = await request("/api/update/status");
+                const current = response.data || {};
+                if (current.local_sha && current.local_sha !== startSha && current.up_to_date) {
+                    state.updateWaiting = false;
+                    location.assign("/admin#/admin/overview");
+                    return;
+                }
+                const waitStatus = $("#update-wait-status");
+                if (waitStatus) waitStatus.textContent = Date.now() - startedAt > 180000
+                    ? "Обновление ещё выполняется. Продолжаем проверять сервер…"
+                    : "Ожидаем завершения обновления и перезапуска…";
+            } catch (_) {
+                const waitStatus = $("#update-wait-status");
+                if (waitStatus) waitStatus.textContent = "Сервер перезапускается. Подключимся снова автоматически…";
+            }
+        }
+    }
+
+    async function startVersionUpdate() {
+        const status = await request("/api/update/status");
+        const data = status.data || {};
+        if (data.network_error || data.dirty || data.up_to_date || !data.local_sha || !data.remote_sha) {
+            await pageVersionSettings();
+            return;
+        }
+        if (!confirm(`Обновить Lumica до версии ${data.remote_version || data.remote_sha.slice(0, 8)}? Сервер перезапустится автоматически.`)) return;
+        renderVersionWait();
+        try {
+            const result = await request("/api/update", { method: "POST", body: {} });
+            if (!result.data?.started && !result.data?.success) {
+                state.updateWaiting = false;
+                toast(result.data?.message || "Не удалось запустить обновление", "error");
+                await pageVersionSettings();
+                return;
+            }
+        } catch (error) {
+            // A synchronous update may restart the web process before the response reaches this browser.
+            if (error.message && !/fetch|network|failed|load/i.test(error.message)) {
+                state.updateWaiting = false;
+                await pageVersionSettings();
+                toast(error.message, "error");
+                return;
+            }
+        }
+        waitForUpdate(data.local_sha);
     }
 
     function showModal(title, body, actions = "") {
@@ -724,6 +811,8 @@
         const id = Number(element.dataset.id || element.dataset.userId || 0);
         const resourceId = element.dataset.id || element.dataset.userId || "";
         if (action === "refresh") await renderRoute();
+        else if (action === "check-version") await pageVersionSettings();
+        else if (action === "start-update") await startVersionUpdate();
         else if (action === "reload") await loadSession();
         else if (action === "logout") {
             try { await publicRequest("/api/web/logout", "POST", {}); } catch (_) { /* cookie may already be gone */ }
@@ -879,6 +968,8 @@
     }
 
     document.addEventListener("click", async (event) => {
+        const settingsTabButton = event.target.closest("[data-settings-tab]");
+        if (settingsTabButton) { await pageSettings(settingsTabButton.dataset.settingsTab); return; }
         const routeButton = event.target.closest("[data-route]");
         if (routeButton) {
             state.route = routeButton.dataset.route;
