@@ -585,26 +585,30 @@
         if (tab === "actions") body = `
             <div class="client-identity-card"><div><span class="field-label">Имя</span><strong>${esc(user.name || "Без имени")}</strong></div><div><span class="field-label">Username</span><strong>${user.username ? `@${esc(user.username)}` : "—"}</strong></div><div><span class="field-label">Telegram ID</span><strong class="mono">${esc(user.telegram_id || "—")}</strong></div><button class="button secondary" type="button" data-action="edit-user-identity">Изменить идентификацию</button></div>
             <div class="button-row section-gap"><span class="muted">Статус подписки</span>${badge(sub.status || "не задан", sub.status === "active" ? "success" : "warning")}${sub.is_frozen ? badge("Заморожена", "danger") : ""}<button class="button small secondary" type="button" data-action="toggle-freeze" data-user-id="${userId}" data-frozen="${sub.is_frozen ? "1" : "0"}">${sub.is_frozen ? "Разморозить" : "Заморозить"}</button></div>
-            <div class="notice warning section-gap">Изменение Telegram ID требует особой осторожности: проверьте, что новый ID принадлежит этому пользователю.</div>`;
+            `;
         else if (tab === "renew") body = `
-            <div class="grid two-col"><div class="kv"><span>Текущая дата окончания</span><strong>${fmtDate(sub.access_until)}</strong></div><div class="kv"><span>Текущая стоимость</span><strong>${money(sub.price_amount)}</strong></div></div>
+            <div class="subscription-block-summary"><span>Текущая дата окончания</span><strong>${fmtDate(sub.access_until)}</strong><span>Текущая стоимость</span><strong>${money(sub.price_amount)}</strong></div>
             <form id="user-subscription-form" class="form-grid section-gap">
-                <label class="form-field"><span class="field-label">Статус</span><select class="select" name="status"><option value="active" ${sub.status === "active" ? "selected" : ""}>Активна</option><option value="expired" ${sub.status === "expired" ? "selected" : ""}>Истекла</option><option value="paused" ${sub.status === "paused" ? "selected" : ""}>Приостановлена</option><option value="canceled" ${sub.status === "canceled" ? "selected" : ""}>Отменена</option><option value="inactive" ${sub.status === "inactive" ? "selected" : ""}>Неактивна</option><option value="lifetime" ${sub.status === "lifetime" ? "selected" : ""}>Бессрочная</option></select></label>
-                <label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" type="number" min="0" step="0.01" name="price_amount" value="${esc(sub.price_amount || "0")}"></label>
+                <div class="subscription-block full"><h4>Продление</h4><p>Выберите новую дату окончания или добавьте месяцы к текущему сроку.</p></div>
+
                 <fieldset class="renew-mode full"><legend class="field-label">Продлить</legend><label class="renew-mode-option"><input type="radio" name="renew_mode" value="until" checked><span>До даты</span></label><label class="renew-mode-option"><input type="radio" name="renew_mode" value="duration"><span>На срок</span></label></fieldset>
                 <label class="form-field" data-renew-field="until"><span class="field-label">Продлить до</span><input class="field" type="date" name="access_until" value="${esc((sub.access_until || "").slice(0, 10))}"></label>
                 <label class="form-field" data-renew-field="duration" hidden><span class="field-label">Продлить на</span><select class="select" name="extend_months"><option value="1">1 месяц</option><option value="2">2 месяца</option><option value="3">3 месяца</option><option value="6">6 месяцев</option><option value="12">12 месяцев</option></select></label>
+                <div class="subscription-block full"><h4>\u041f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438</h4></div>
+                <label class="form-field"><span class="field-label">Статус</span><select class="select" name="status"><option value="active" ${sub.status === "active" ? "selected" : ""}>Активна</option><option value="expired" ${sub.status === "expired" ? "selected" : ""}>Истекла</option><option value="paused" ${sub.status === "paused" ? "selected" : ""}>Приостановлена</option><option value="canceled" ${sub.status === "canceled" ? "selected" : ""}>Отменена</option><option value="inactive" ${sub.status === "inactive" ? "selected" : ""}>Неактивна</option><option value="lifetime" ${sub.status === "lifetime" ? "selected" : ""}>Бессрочная</option></select></label>
+                <label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" type="number" min="0" step="0.01" name="price_amount" value="${esc(sub.price_amount || "0")}"></label>
+
                 <label class="form-field"><span class="field-label">День оплаты</span><input class="field" type="number" min="1" max="31" name="billing_day" value="${esc(sub.billing_day || "")}"></label>
                 <label class="form-field"><span class="field-label">Реквизиты / комментарий оплаты</span><input class="field" name="billing_details" value="${esc(sub.billing_details || "")}"></label>
-                <label class="form-field"><span class="field-label">Тип подписки</span><select class="select" name="subscription_type"><option value="personal" ${(user.subscription_type || "personal") === "personal" ? "selected" : ""}>Личная</option><option value="family_admin" ${user.subscription_type === "family_admin" ? "selected" : ""}>Администратор группы</option><option value="family_member" ${user.subscription_type === "family_member" ? "selected" : ""}>Участник группы</option></select></label><label class="form-field"><span class="field-label">ID группы (для участника)</span><input class="field" name="group_id" type="number" min="1" value="${esc(user.group_id || data.administered_groups?.[0]?.id || "")}" placeholder="ID существующей группы"></label>
                 <label class="form-field full"><span class="field-label">Заметки</span><textarea class="textarea" name="notes">${esc(sub.notes || "")}</textarea></label>
                 <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить подписку</button></div>
-            </form>`;
+            </form>
+            <div class="subscription-type-card"><div><span class="field-label">Тип подписки</span><strong>${esc({ personal: "Личная", family_admin: "Админ семьи", family_member: "Член семьи" }[user.subscription_type] || "Личная")}</strong></div><button class="button secondary" type="button" data-action="edit-user-type">Изменить тип подписки</button></div>`;
         else if (tab === "subscriptions") {
             const sourceRows = bindings.map((b) => `<tr><td>${esc(b.panel_name || b.panel_id || "Панель")}</td><td>${esc(b.identifier || b.email || b.username || "—")}</td><td>${badge(b.status || "—", b.status === "active" ? "success" : "warning")}</td><td>${esc(b.inbound_remark || b.external_inbound_id || "—")}</td></tr>`).join("");
             state.currentServerOrder = (data.server_priority?.servers || []).map((item) => item.panel_id);
             const orderRows = (data.server_priority?.servers || []).map((item, index) => `<div class="data-row"><div><strong>${index === 0 ? "Primary" : `Fallback ${index}`}</strong><small>${esc(item.name || item.panel_id)}</small></div><div class="button-row"><button class="button small secondary" data-order-up="${index}" ${index === 0 ? "disabled" : ""}>↑</button><button class="button small secondary" data-order-down="${index}" ${index === state.currentServerOrder.length - 1 ? "disabled" : ""}>↓</button></div></div>`).join("");
-            body = `<div class="kv-grid"><div class="kv"><span>Активных подключений</span><strong>${number(data.connections?.active)}</strong></div><div class="kv"><span>Всего записей</span><strong>${number(data.connections?.total)}</strong></div><div class="kv"><span>Лимит</span><strong>${number(data.connections?.limit)}</strong></div></div><div class="grid two-col section-gap"><div>${panel("Primary / Fallback", `<div id="server-order-list" class="data-list">${orderRows || '<div class="empty-state">Серверы для пользователя не определены</div>'}</div><div class="button-row mt-12"><button class="button primary" data-action="save-server-order" data-user-id="${userId}">Сохранить порядок</button><button class="button ghost" data-action="reset-server-order" data-user-id="${userId}">Автовыбор</button></div>`)}</div><div>${panel("Мульти-подписка", `<p class="muted">Обновить источники, проверить статус и получить персональную ссылку.</p><div class="button-row"><button class="button primary" data-action="load-bulk" data-user-id="${userId}">Обновить данные</button><button class="button secondary" data-action="bulk-probe" data-user-id="${userId}">Проверить источники</button></div><div id="bulk-result" class="section-gap"></div>`)}</div></div><div class="section-gap">${table(["Панель", "Клиент", "Статус", "Inbound"], sourceRows, "Привязки не найдены")}</div>`;
+            body = `<div class="grid two-col section-gap"><div>${panel("Primary / Fallback", `<div id="server-order-list" class="data-list">${orderRows || '<div class="empty-state">Серверы для пользователя не определены</div>'}</div><div class="button-row mt-12"><button class="button primary" data-action="save-server-order" data-user-id="${userId}">Сохранить порядок</button><button class="button ghost" data-action="reset-server-order" data-user-id="${userId}">Автовыбор</button></div>`)}</div><div>${panel("Мульти-подписка", `<p class="muted">Обновить источники, проверить статус и получить персональную ссылку.</p><div class="button-row"><button class="button primary" data-action="load-bulk" data-user-id="${userId}">Обновить данные</button><button class="button secondary" data-action="bulk-probe" data-user-id="${userId}">Проверить источники</button></div><div id="bulk-result" class="section-gap"></div>`)}</div></div><div class="section-gap">${table(["Панель", "Клиент", "Статус", "Inbound"], sourceRows, "Привязки не найдены")}</div>`;
         } else if (tab === "group") {
             const members = (data.administered_groups || []).flatMap((g) => (g.members || []).map((m) => `<tr><td>${esc(g.name || `Группа #${g.id}`)}</td><td>${esc(m.name || `#${m.id}`)}</td><td>${esc(m.username ? `@${m.username}` : "—")}</td><td>${badge(m.subscription_status || "—")}</td><td><button class="button small secondary" data-open-user="${m.id}">Открыть</button></td></tr>`)).join("");
             body = group ? `<div class="kv-grid"><div class="kv"><span>Группа</span><strong>${esc(group.name || `#${group.id}`)}</strong></div><div class="kv"><span>Администратор</span><strong>${esc(group.admin_name || "—")}</strong></div><div class="kv"><span>Роль</span><strong>${group.is_admin ? "Администратор" : "Участник"}</strong></div></div>` : '<div class="empty-state">Пользователь не состоит в группе.</div>';
@@ -892,7 +896,14 @@
             await pageApplications();
         } else if (action === "edit-user-identity") {
             const user = state.user?.user || {};
-            showModal("Изменить идентификацию", `<form id="user-identity-form" class="form-grid"><label class="form-field full"><span class="field-label">Отображаемое имя</span><input class="field" name="name" value="${esc(user.name || "")}"></label><label class="form-field"><span class="field-label">Username</span><input class="field" name="username" value="${esc(user.username || "")}" placeholder="без @"></label><label class="form-field"><span class="field-label">Telegram ID</span><input class="field mono" name="telegram_id" value="${esc(user.telegram_id || "")}"></label><div class="notice warning full">Изменение Telegram ID требует особой осторожности: проверьте, что новый ID принадлежит этому пользователю.</div></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-identity-form">Сохранить</button>');
+            showModal("Изменить идентификацию", `<form id="user-identity-form" class="form-grid"><label class="form-field full"><span class="field-label">Отображаемое имя</span><input class="field" name="name" value="${esc(user.name || "")}"></label><label class="form-field"><span class="field-label">Username</span><input class="field" name="username" value="${esc(user.username || "")}" placeholder="без @"></label><label class="form-field"><span class="field-label">Telegram ID</span><input class="field mono" name="telegram_id" value="${esc(user.telegram_id || "")}"></label></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-identity-form">Сохранить</button>');
+        } else if (action === "edit-user-type") {
+            const user = state.user?.user || {};
+            const groupsData = await request("/api/groups");
+            const groups = (groupsData.data || []).filter((group) => Number(group.admin_user_id) !== Number(user.id));
+            const groupOptions = groups.map((group) => `<option value="${esc(group.id)}" ${Number(group.id) === Number(user.group_id) ? "selected" : ""}>${esc(group.name || `Семья #${group.id}`)}</option>`).join("");
+            const currentType = user.subscription_type || (user.group_id ? (state.user?.group?.is_admin ? "family_admin" : "family_member") : "personal");
+            showModal("Тип подписки", `<form id="user-type-form" class="form-grid"><label class="form-field full"><span class="field-label">Тип клиента</span><select class="select" name="subscription_type"><option value="personal" ${currentType === "personal" ? "selected" : ""}>Личная</option><option value="family_admin" ${currentType === "family_admin" ? "selected" : ""}>Администратор семьи</option><option value="family_member" ${currentType === "family_member" ? "selected" : ""}>Член семьи</option></select></label><label class="form-field full" id="user-type-group-field" ${currentType === "family_member" ? "" : "hidden"}><span class="field-label">Семья</span><select class="select" name="group_id" ${currentType === "family_member" ? "required" : ""}>${groupOptions || '<option value="">Нет доступных семей</option>'}</select></label></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-type-form">Сохранить</button>');
         }
         else if (action === "toggle-freeze") {
             const frozen = element.dataset.frozen !== "1";
@@ -1149,6 +1160,14 @@
                 await request(`/api/admin/users/${id}/identity`, { method: "POST", body: values });
                 modalRoot.innerHTML = "";
                 toast("Данные пользователя сохранены"); await pageUserDetail(id);
+            } else if (form.id === "user-type-form") {
+                const id = Number(state.route.split("/")[1]);
+                const values = Object.fromEntries(new FormData(form).entries());
+                if (values.subscription_type === "family_member" && !values.group_id) { toast("Выберите семью", "error"); return; }
+                if (values.subscription_type !== "family_member") delete values.group_id;
+                await request(`/api/admin/users/${id}/subscription`, { method: "POST", body: values });
+                modalRoot.innerHTML = "";
+                toast("Тип подписки обновлён"); await pageUserDetail(id);
             } else if (form.id === "user-subscription-form") {
                 const id = Number(state.route.split("/")[1]);
                 const values = Object.fromEntries(new FormData(form).entries());
@@ -1213,6 +1232,14 @@
 
 
     document.addEventListener("change", async (event) => {
+        if (event.target.name === "subscription_type" && event.target.closest("#user-type-form")) {
+            const groupField = $("#user-type-group-field");
+            const isFamilyMember = event.target.value === "family_member";
+            if (groupField) groupField.hidden = !isFamilyMember;
+            const groupSelect = groupField?.querySelector("select");
+            if (groupSelect) groupSelect.required = isFamilyMember;
+            return;
+        }
         if (event.target.name === "renew_mode") {
             const form = event.target.closest("form");
             form?.querySelectorAll("[data-renew-field]").forEach((field) => {
