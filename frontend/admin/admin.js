@@ -583,25 +583,22 @@
         const tabs = [["actions", "Действия"], ["renew", "Продлить"], ["subscriptions", "Подписки"], ["group", "Группа"], ["devices", "Устройства"], ["history", "История"]];
         let body = "";
         if (tab === "actions") body = `
-            <form id="user-identity-form" class="form-grid">
-                <label class="form-field"><span class="field-label">Отображаемое имя</span><input class="field" name="name" value="${esc(user.name || "")}"></label>
-                <label class="form-field"><span class="field-label">Username</span><input class="field" name="username" value="${esc(user.username || "")}" placeholder="без @"></label>
-                <label class="form-field"><span class="field-label">Telegram ID</span><input class="field mono" name="telegram_id" value="${esc(user.telegram_id || "")}"></label>
-                <div class="form-field"><span class="field-label">Статус подписки</span><div class="data-row">${badge(sub.status || "не задан", sub.status === "active" ? "success" : "warning")} ${sub.is_frozen ? badge("Заморожена", "danger") : ""}</div></div>
-                <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить данные</button><button class="button secondary" type="button" data-action="toggle-freeze" data-user-id="${userId}" data-frozen="${sub.is_frozen ? "1" : "0"}">${sub.is_frozen ? "Разморозить" : "Заморозить"}</button></div>
-            </form>
+            <div class="client-identity-card"><div><span class="field-label">Имя</span><strong>${esc(user.name || "Без имени")}</strong></div><div><span class="field-label">Username</span><strong>${user.username ? `@${esc(user.username)}` : "—"}</strong></div><div><span class="field-label">Telegram ID</span><strong class="mono">${esc(user.telegram_id || "—")}</strong></div><button class="button secondary" type="button" data-action="edit-user-identity">Изменить идентификацию</button></div>
+            <div class="button-row section-gap"><span class="muted">Статус подписки</span>${badge(sub.status || "не задан", sub.status === "active" ? "success" : "warning")}${sub.is_frozen ? badge("Заморожена", "danger") : ""}<button class="button small secondary" type="button" data-action="toggle-freeze" data-user-id="${userId}" data-frozen="${sub.is_frozen ? "1" : "0"}">${sub.is_frozen ? "Разморозить" : "Заморозить"}</button></div>
             <div class="notice warning section-gap">Изменение Telegram ID требует особой осторожности: проверьте, что новый ID принадлежит этому пользователю.</div>`;
         else if (tab === "renew") body = `
             <div class="grid two-col"><div class="kv"><span>Текущая дата окончания</span><strong>${fmtDate(sub.access_until)}</strong></div><div class="kv"><span>Текущая стоимость</span><strong>${money(sub.price_amount)}</strong></div></div>
             <form id="user-subscription-form" class="form-grid section-gap">
                 <label class="form-field"><span class="field-label">Статус</span><select class="select" name="status"><option value="active" ${sub.status === "active" ? "selected" : ""}>Активна</option><option value="expired" ${sub.status === "expired" ? "selected" : ""}>Истекла</option><option value="paused" ${sub.status === "paused" ? "selected" : ""}>Приостановлена</option><option value="canceled" ${sub.status === "canceled" ? "selected" : ""}>Отменена</option><option value="inactive" ${sub.status === "inactive" ? "selected" : ""}>Неактивна</option><option value="lifetime" ${sub.status === "lifetime" ? "selected" : ""}>Бессрочная</option></select></label>
                 <label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" type="number" min="0" step="0.01" name="price_amount" value="${esc(sub.price_amount || "0")}"></label>
-                <label class="form-field"><span class="field-label">Дата окончания</span><input class="field" type="date" name="access_until" value="${esc((sub.access_until || "").slice(0, 10))}"></label>
+                <fieldset class="renew-mode full"><legend class="field-label">Продлить</legend><label class="renew-mode-option"><input type="radio" name="renew_mode" value="until" checked><span>До даты</span></label><label class="renew-mode-option"><input type="radio" name="renew_mode" value="duration"><span>На срок</span></label></fieldset>
+                <label class="form-field" data-renew-field="until"><span class="field-label">Продлить до</span><input class="field" type="date" name="access_until" value="${esc((sub.access_until || "").slice(0, 10))}"></label>
+                <label class="form-field" data-renew-field="duration" hidden><span class="field-label">Продлить на</span><select class="select" name="extend_months"><option value="1">1 месяц</option><option value="2">2 месяца</option><option value="3">3 месяца</option><option value="6">6 месяцев</option><option value="12">12 месяцев</option></select></label>
                 <label class="form-field"><span class="field-label">День оплаты</span><input class="field" type="number" min="1" max="31" name="billing_day" value="${esc(sub.billing_day || "")}"></label>
                 <label class="form-field"><span class="field-label">Реквизиты / комментарий оплаты</span><input class="field" name="billing_details" value="${esc(sub.billing_details || "")}"></label>
                 <label class="form-field"><span class="field-label">Тип подписки</span><select class="select" name="subscription_type"><option value="personal" ${(user.subscription_type || "personal") === "personal" ? "selected" : ""}>Личная</option><option value="family_admin" ${user.subscription_type === "family_admin" ? "selected" : ""}>Администратор группы</option><option value="family_member" ${user.subscription_type === "family_member" ? "selected" : ""}>Участник группы</option></select></label><label class="form-field"><span class="field-label">ID группы (для участника)</span><input class="field" name="group_id" type="number" min="1" value="${esc(user.group_id || data.administered_groups?.[0]?.id || "")}" placeholder="ID существующей группы"></label>
                 <label class="form-field full"><span class="field-label">Заметки</span><textarea class="textarea" name="notes">${esc(sub.notes || "")}</textarea></label>
-                <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить подписку</button><button class="button secondary" type="button" data-action="manual-extend" data-user-id="${userId}">Продлить на месяц</button></div>
+                <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить подписку</button></div>
             </form>`;
         else if (tab === "subscriptions") {
             const sourceRows = bindings.map((b) => `<tr><td>${esc(b.panel_name || b.panel_id || "Панель")}</td><td>${esc(b.identifier || b.email || b.username || "—")}</td><td>${badge(b.status || "—", b.status === "active" ? "success" : "warning")}</td><td>${esc(b.inbound_remark || b.external_inbound_id || "—")}</td></tr>`).join("");
@@ -893,6 +890,9 @@
             applicationsHidden = !applicationsHidden;
             try { localStorage.setItem(APPLICATIONS_HIDDEN_KEY, applicationsHidden ? "1" : "0"); } catch (_) { /* хранилище недоступно */ }
             await pageApplications();
+        } else if (action === "edit-user-identity") {
+            const user = state.user?.user || {};
+            showModal("Изменить идентификацию", `<form id="user-identity-form" class="form-grid"><label class="form-field full"><span class="field-label">Отображаемое имя</span><input class="field" name="name" value="${esc(user.name || "")}"></label><label class="form-field"><span class="field-label">Username</span><input class="field" name="username" value="${esc(user.username || "")}" placeholder="без @"></label><label class="form-field"><span class="field-label">Telegram ID</span><input class="field mono" name="telegram_id" value="${esc(user.telegram_id || "")}"></label><div class="notice warning full">Изменение Telegram ID требует особой осторожности: проверьте, что новый ID принадлежит этому пользователю.</div></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-identity-form">Сохранить</button>');
         }
         else if (action === "toggle-freeze") {
             const frozen = element.dataset.frozen !== "1";
@@ -1147,10 +1147,15 @@
                 const id = Number(state.route.split("/")[1]);
                 const values = Object.fromEntries(new FormData(form).entries());
                 await request(`/api/admin/users/${id}/identity`, { method: "POST", body: values });
+                modalRoot.innerHTML = "";
                 toast("Данные пользователя сохранены"); await pageUserDetail(id);
             } else if (form.id === "user-subscription-form") {
                 const id = Number(state.route.split("/")[1]);
                 const values = Object.fromEntries(new FormData(form).entries());
+                const renewMode = values.renew_mode;
+                delete values.renew_mode;
+                if (renewMode === "duration") delete values.access_until;
+                else delete values.extend_months;
                 if (values.billing_day === "") values.billing_day = null;
                 if (values.access_until === "") values.access_until = null;
                 await request(`/api/admin/users/${id}/subscription`, { method: "POST", body: values });
@@ -1208,6 +1213,13 @@
 
 
     document.addEventListener("change", async (event) => {
+        if (event.target.name === "renew_mode") {
+            const form = event.target.closest("form");
+            form?.querySelectorAll("[data-renew-field]").forEach((field) => {
+                field.hidden = field.dataset.renewField !== event.target.value;
+            });
+            return;
+        }
         if (event.target.id === "users-status-filter") state.userFilters.status = event.target.value;
         else if (event.target.id === "users-type-filter") state.userFilters.type = event.target.value;
         else if (event.target.id === "users-online-filter") state.userFilters.online = event.target.checked;
