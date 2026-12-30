@@ -6,6 +6,7 @@ echoed back into a chat (TELEGRAM_BOT_TOKEN, SESSION_PEPPER, CSRF_PEPPER).
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
@@ -147,6 +148,60 @@ def write_env_value(env_path: Path, key: str, value: str) -> None:
     os.environ[key] = value
 
 
+def write_env_values(env_path: Path, values: dict[str, str]) -> None:
+    """Atomically update several approved .env entries while preserving other lines.
+
+    The temporary file is created beside the original so ``os.replace`` stays
+    atomic on the same filesystem. Existing restrictive permissions (normally
+    0600) are preserved. Only after the file is replaced is the live process
+    environment updated.
+    """
+    if not values:
+        return
+
+    lines = env_path.read_text(encoding="utf-8").splitlines() if env_path.is_file() else []
+    for key, value in values.items():
+        if not key or any(char not in "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_" for char in key):
+            raise ConfigError(f"недопустимое имя переменной окружения: {key!r}")
+        if not isinstance(value, str) or "\n" in value or "\r" in value:
+            raise ConfigError(f"{key}: значение должно быть одной строкой")
+
+        quoted = f'"{value}"' if (" " in value or value == "") else value
+        new_line = f"{key}={quoted}"
+        replaced = False
+        for index, line in enumerate(lines):
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            line_key = stripped.split("=", 1)[0].strip()
+            if line_key == key:
+                lines[index] = new_line
+                replaced = True
+                break
+        if not replaced:
+            lines.append(new_line)
+
+    env_path.parent.mkdir(parents=True, exist_ok=True)
+    mode = 0o600
+    fd, temp_name = tempfile.mkstemp(prefix=f".{env_path.name}.", suffix=".tmp", dir=env_path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write("\n".join(lines) + "\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temp_name, mode)
+        os.replace(temp_name, env_path)
+    except Exception:
+        try:
+            os.unlink(temp_name)
+        except OSError:
+            pass
+        raise
+
+    for key, value in values.items():
+        os.environ[key] = value
+
+
 def delete_env_value(env_path: Path, key: str) -> bool:
     if not env_path.is_file():
         return False
@@ -174,5 +229,6 @@ __all__ = [
     "load_env_file",
     "read_env_value",
     "write_env_value",
+    "write_env_values",
     "delete_env_value",
 ]

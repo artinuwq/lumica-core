@@ -141,6 +141,15 @@ const statusCard = document.getElementById("status-card");
         const workSettingCloudSendTimeoutEl = document.getElementById("work-setting-cloud-send-timeout");
         const workSettingCloudSendRetriesEl = document.getElementById("work-setting-cloud-send-retries");
         const workSettingCloudSendRetryDelayEl = document.getElementById("work-setting-cloud-send-retry-delay");
+        const workEnvPublicBaseUrlEl = document.getElementById("work-env-public-base-url");
+        const workEnvWebappUrlEl = document.getElementById("work-env-webapp-url");
+        const workEnvTelegramClientIdEl = document.getElementById("work-env-telegram-client-id");
+        const workEnvTelegramClientSecretEl = document.getElementById("work-env-telegram-client-secret");
+        const workEnvSecretNoteEl = document.getElementById("work-env-secret-note");
+        const workEnvTelegramStatusEl = document.getElementById("work-env-telegram-status");
+        const workEnvSaveBtnEl = document.getElementById("work-env-save-btn");
+        const workEnvSaveStatusEl = document.getElementById("work-env-save-status");
+        const workEnvSettingsUrl = `${window.location.origin}/api/admin/env`;
         const workPanelsListEl = document.getElementById("work-panels-list");
         const workPanelNameEl = document.getElementById("work-panel-name");
         const workPanelProviderEl = document.getElementById("work-panel-provider");
@@ -5726,6 +5735,72 @@ const statusCard = document.getElementById("status-card");
             return payloads;
         }
 
+        function setWorkEnvStatus(message, tone = "") {
+            if (!workEnvSaveStatusEl) return;
+            workEnvSaveStatusEl.classList.remove("success", "error");
+            if (!message) {
+                workEnvSaveStatusEl.textContent = "";
+                workEnvSaveStatusEl.classList.add("hidden");
+                return;
+            }
+            if (tone === "success" || tone === "error") workEnvSaveStatusEl.classList.add(tone);
+            workEnvSaveStatusEl.textContent = message;
+            workEnvSaveStatusEl.classList.remove("hidden");
+        }
+
+        async function loadWorkEnvSettings() {
+            setWorkEnvStatus("", "");
+            const resp = await fetchJson(workEnvSettingsUrl, false);
+            const config = resp?.config || {};
+            if (workEnvPublicBaseUrlEl) workEnvPublicBaseUrlEl.value = config.PUBLIC_BASE_URL?.value || "";
+            if (workEnvWebappUrlEl) workEnvWebappUrlEl.value = config.WEBAPP_URL?.value || "";
+            if (workEnvTelegramClientIdEl) workEnvTelegramClientIdEl.value = config.TELEGRAM_OIDC_CLIENT_ID?.value || "";
+            if (workEnvTelegramClientSecretEl) workEnvTelegramClientSecretEl.value = "";
+            if (workEnvSecretNoteEl) {
+                workEnvSecretNoteEl.textContent = config.TELEGRAM_OIDC_CLIENT_SECRET?.configured
+                    ? "Client Secret уже сохранён. Он скрыт и не передаётся в браузер; пустое поле оставит его без изменений."
+                    : "Client Secret ещё не задан. Вставь его из BotFather; после сохранения он будет скрыт.";
+            }
+            if (workEnvTelegramStatusEl) {
+                workEnvTelegramStatusEl.textContent = resp?.telegram_login_ready
+                    ? "✓ Telegram Login настроен. После сохранения OIDC-параметры применяются сразу."
+                    : "Telegram Login пока не настроен: проверь публичный адрес, Client ID и Client Secret.";
+                workEnvTelegramStatusEl.classList.toggle("success", Boolean(resp?.telegram_login_ready));
+                workEnvTelegramStatusEl.classList.toggle("error", !resp?.telegram_login_ready);
+            }
+            if (workEnvSaveBtnEl) {
+                workEnvSaveBtnEl.dataset.fileWritable = resp?.file_writable === false ? "false" : "true";
+                workEnvSaveBtnEl.disabled = resp?.file_writable === false;
+            }
+            if (resp?.file_writable === false) {
+                setWorkEnvStatus("У пользователя сервиса нет прав на изменение .env. Проверь владельца файла и каталога установки.", "error");
+            }
+            return resp;
+        }
+
+        async function saveWorkEnvSettings() {
+            const settings = {};
+            const publicBaseUrl = String(workEnvPublicBaseUrlEl?.value || "").trim();
+            const webappUrl = String(workEnvWebappUrlEl?.value || "").trim();
+            const clientId = String(workEnvTelegramClientIdEl?.value || "").trim();
+            const clientSecret = String(workEnvTelegramClientSecretEl?.value || "");
+            if (publicBaseUrl) settings.PUBLIC_BASE_URL = publicBaseUrl;
+            if (webappUrl) settings.WEBAPP_URL = webappUrl;
+            if (clientId) settings.TELEGRAM_OIDC_CLIENT_ID = clientId;
+            if (clientSecret) settings.TELEGRAM_OIDC_CLIENT_SECRET = clientSecret;
+            if (!Object.keys(settings).length) {
+                setWorkEnvStatus("Нет изменений для сохранения", "");
+                return;
+            }
+            const result = await postJson(workEnvSettingsUrl, { settings });
+            if (workEnvTelegramClientSecretEl) workEnvTelegramClientSecretEl.value = "";
+            await loadWorkEnvSettings();
+            setWorkEnvStatus(
+                result?.changed?.length ? `Сохранено в .env: ${result.changed.join(", ")}` : "Изменений нет",
+                "success"
+            );
+        }
+
         function setWorkPanelStatus(message, tone = "") {
             if (!workPanelStatusEl) return;
             workPanelStatusEl.classList.remove("success", "error");
@@ -7205,6 +7280,10 @@ const statusCard = document.getElementById("status-card");
             }
             if (next === "work-sub-settings-page") {
                 loadSubscriptionSettings();
+                loadWorkEnvSettings().catch((err) => {
+                    console.error("load .env settings error:", err);
+                    setWorkEnvStatus(err?.message || "Не удалось загрузить .env", "error");
+                });
             }
             if (next === "work-panels-page") {
                 loadWorkPanels().catch((err) => {
@@ -7985,6 +8064,22 @@ const statusCard = document.getElementById("status-card");
             } catch (err) {
                 console.error("save system settings error:", err);
                 setWorkSettingsStatus(err?.message || "Не удалось сохранить настройки", "error");
+            }
+        });
+        workEnvSaveBtnEl?.addEventListener("click", async () => {
+            workEnvSaveBtnEl.disabled = true;
+            try {
+                await saveWorkEnvSettings();
+            } catch (err) {
+                console.error("save .env settings error:", err);
+                setWorkEnvStatus(err?.message || "Не удалось сохранить .env", "error");
+                try {
+                    await loadWorkEnvSettings();
+                } catch (_loadError) {
+                    workEnvSaveBtnEl.dataset.fileWritable = "false";
+                }
+            } finally {
+                workEnvSaveBtnEl.disabled = workEnvSaveBtnEl.dataset.fileWritable === "false";
             }
         });
 

@@ -514,6 +514,30 @@
                                 </button>
                             </div>
                             <div id="sub-settings-status" class="work-note" role="status"></div>
+
+                            <div class="form-card" id="work-env-settings-card">
+                                <div class="form-card-title">Конфигурация сайта и Telegram (.env)</div>
+                                <div class="work-note">Здесь можно изменить основные адреса и подключить Telegram Login. Остальные системные секреты не отображаются и не редактируются через браузер.</div>
+                                <div class="work-bind">
+                                    <label class="work-sub-create-label" for="work-env-public-base-url">PUBLIC_BASE_URL — публичный адрес Lumica</label>
+                                    <input id="work-env-public-base-url" type="url" inputmode="url" placeholder="https://lumica.duckdns.org" autocomplete="url">
+
+                                    <label class="work-sub-create-label" for="work-env-webapp-url">WEBAPP_URL — адрес Telegram Mini App</label>
+                                    <input id="work-env-webapp-url" type="url" inputmode="url" placeholder="https://lumica.duckdns.org" autocomplete="url">
+
+                                    <div class="form-card-title">Telegram Login · OpenID Connect</div>
+                                    <label class="work-sub-create-label" for="work-env-telegram-client-id">TELEGRAM_OIDC_CLIENT_ID</label>
+                                    <input id="work-env-telegram-client-id" type="text" autocomplete="off" placeholder="Client ID из BotFather">
+
+                                    <label class="work-sub-create-label" for="work-env-telegram-client-secret">TELEGRAM_OIDC_CLIENT_SECRET</label>
+                                    <input id="work-env-telegram-client-secret" type="password" autocomplete="new-password" placeholder="Вставь Client Secret">
+                                    <div id="work-env-secret-note" class="work-note">Секрет не отображается. Оставь поле пустым, чтобы не менять сохранённое значение.</div>
+                                    <div id="work-env-telegram-status" class="work-note" role="status">Статус Telegram Login не загружен.</div>
+
+                                    <button id="work-env-save-btn" type="button" class="work-btn">Сохранить в .env</button>
+                                    <div id="work-env-save-status" class="work-note hidden" role="status"></div>
+                                </div>
+                            </div>
                         </section>
 
                         <section id="work-broadcast-page" class="work-page hidden">
