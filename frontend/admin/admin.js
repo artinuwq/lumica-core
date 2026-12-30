@@ -67,6 +67,10 @@
     }
 
     function setLoading(message = "Загружаем данные…") {
+        if (state.route === "admin/overview" && !state.initialAnimationDone) {
+            workspace.innerHTML = `<section class="dashboard-skeleton" aria-hidden="true"><div class="skeleton-heading"><i></i><i></i></div><div class="skeleton-stats">${Array.from({ length: 4 }, (_, index) => `<div class="skeleton-card" style="--card-order:${index}"><i></i><b></b><small></small></div>`).join("")}</div><div class="skeleton-panels"><div class="skeleton-card"><i></i><span></span><span></span><span></span></div><div class="skeleton-card"><i></i><span></span><span></span><span></span></div></div></section>`;
+            return;
+        }
         workspace.innerHTML = `<div class="page-loading"><span class="spinner"></span>${esc(message)}</div>`;
     }
 
@@ -435,8 +439,10 @@
             else if (state.route === "settings/security") await pageSecurity();
             else { state.route = "admin/overview"; await pageOverview(); }
             if (!state.initialAnimationDone) {
-                workspace.classList.add("workspace-arrive");
-                window.setTimeout(() => workspace.classList.remove("workspace-arrive"), 520);
+                if (state.route !== "admin/overview") {
+                    workspace.classList.add("workspace-arrive");
+                    window.setTimeout(() => workspace.classList.remove("workspace-arrive"), 520);
+                }
                 state.initialAnimationDone = true;
             }
             $("#last-update").textContent = `Обновлено ${new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(state.lastUpdated)}`;
@@ -450,6 +456,7 @@
     }
 
     async function pageOverview() {
+        const animateDashboard = !state.initialAnimationDone;
         const [status, usersData, financeData, appsData, paymentsData, onlineData] = await Promise.all([
             request("/api/admin/status?refresh=0"),
             request("/api/admin/users"),
@@ -472,6 +479,8 @@
         const healthy = panels.filter((p) => tone(p) === "success").length;
         const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><div class="server-row-title"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}</div><span class="server-load-stack" data-server-load="${esc(p.id)}"><span class="load-meter" data-metric="cpu"><b>CPU</b><span class="load-meter-track"><i></i></span><strong>—</strong></span><span class="load-meter" data-metric="ram"><b>RAM</b><span class="load-meter-track"><i></i></span><strong>—</strong></span></span></div>`).join("");
         const notices = ["Высокая нагрузка на сервер", "Подписка пользователя продлена", "Сервер восстановлен"].map((t) => `<div class="data-row"><strong>${t}</strong><small>—</small></div>`).join("");
+        workspace.classList.toggle("dashboard-content-enter", animateDashboard);
+        if (animateDashboard) window.setTimeout(() => workspace.classList.remove("dashboard-content-enter"), 1250);
         workspace.innerHTML = `
             ${pageHeader("Главная панель", "Общая информация о вашей инфраструктуре", '<button class="button secondary" data-action="refresh">↻ Обновить</button>')}
             <div class="grid stats-grid">
