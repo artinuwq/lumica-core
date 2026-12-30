@@ -490,10 +490,14 @@
                 ${stat("Прогноз за месяц", money(summary.receipts), `Долг: ${money(summary.debt?.amount)}`, "₽", "amber")}
             </div>
             <div class="grid dash-grid section-gap">
-                ${panel("График трафика", '<div id="traffic-box"><div class="empty-state">Загрузка…</div></div>', '<div class="button-row">' + [["1h", "1ч"], ["24h", "24ч"], ["7d", "7д"]].map(([v, t]) => `<button class="button small secondary" data-period="${v}">${t}</button>`).join("") + "</div>")}
-                ${panel("Состояние серверов", `<div class="data-list">${serverRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все →</button>')}
-                ${panel("Требуют внимания", `<div class="attention"><button type="button" data-route="admin/payments"><strong>${pendingPayments.length}</strong><span>платежей на проверке</span></button><button type="button" data-route="admin/applications"><strong>${pendingApps.length}</strong><span>новых заявок</span></button></div>`)}
-                ${soon(panel("Уведомления", `<div class="data-list">${notices}</div>`))}
+                <div class="dashboard-column">
+                    ${panel("График трафика", '<div id="traffic-box"><div class="empty-state">Загрузка…</div></div>', '<div class="button-row">' + [["1h", "1ч"], ["24h", "24ч"], ["7d", "7д"]].map(([v, t]) => `<button class="button small secondary" data-period="${v}">${t}</button>`).join("") + "</div>")}
+                    ${panel("Требуют внимания", `<div class="attention"><button type="button" data-route="admin/payments"><strong>${pendingPayments.length}</strong><span>платежей на проверке</span></button><button type="button" data-route="admin/applications"><strong>${pendingApps.length}</strong><span>новых заявок</span></button></div>`)}
+                </div>
+                <div class="dashboard-column">
+                    ${panel("Состояние серверов", `<div class="data-list">${serverRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все →</button>')}
+                    ${soon(panel("Уведомления", `<div class="data-list">${notices}</div>`))}
+                </div>
             </div>`;
         state.panels = panels;
         loadTraffic();
