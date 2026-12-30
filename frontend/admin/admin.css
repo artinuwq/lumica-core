@@ -198,6 +198,7 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .subscription-read-values strong { display: block; overflow-wrap: anywhere; color: var(--text); font-size: 11px; font-weight: 650; }
 .subscription-read-wide { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--line); }
 @media (max-width: 620px) { .subscription-kind-card { align-items: flex-start; flex-direction: column; } .subscription-read-values { grid-template-columns: minmax(0,1fr); } .subscription-read-wide { grid-column: auto; } }
+@media (max-width: 620px) { .finance-section-bar { align-items: flex-start; flex-direction: column; } }
 .form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .empty-state, .error-state { padding: 32px 18px; text-align: center; color: var(--muted); font-size: 11px; }
 .error-state { color: var(--red); }
@@ -260,6 +261,10 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .settings-tabs { display: flex; gap: 5px; width: max-content; max-width: 100%; margin: 0 0 16px; padding: 4px; border: 1px solid var(--line); border-radius: 11px; background: rgba(255,255,255,.025); }
 .settings-tabs button { padding: 8px 13px; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font-size: 10px; cursor: pointer; }
 .settings-tabs button.active { color: var(--text); background: rgba(139,183,250,.14); }
+.finance-section-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+.finance-section-bar .subnav { margin-bottom: 0; }
+.finance-calculated { display: inline-flex; align-items: center; gap: 5px; padding: 8px 11px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.025); color: var(--muted-2); font-size: 10px; white-space: nowrap; }
+.finance-calculated strong { color: var(--muted); font-weight: 600; }
 .demo-mode-card { display: flex; align-items: center; gap: 14px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(120deg, rgba(139,183,250,.07), rgba(255,255,255,.018)); }
 .demo-mode-icon { width: 38px; height: 38px; flex: 0 0 38px; display: grid; place-items: center; border: 1px solid rgba(139,183,250,.22); border-radius: 12px; background: rgba(139,183,250,.1); color: #a9caff; font-size: 19px; }
 .demo-mode-copy { flex: 1; min-width: 0; }
