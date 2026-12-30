@@ -487,6 +487,7 @@ tbody tr:hover { background: var(--surface-2); }
 .update-progress { width: min(310px,80vw); height: 4px; margin-top: 28px; overflow: hidden; border-radius: 99px; background: rgba(255,255,255,.08); }
 .update-progress i { display: block; width: 36%; height: 100%; border-radius: inherit; background: linear-gradient(90deg,transparent,#9fc0ff,#aa98ff,transparent); animation: progress-sweep 1.55s ease-in-out infinite; }
 .update-success .success-orbit { width: 100px; height: 100px; display: grid; place-items: center; border: 1px solid rgba(99,225,172,.24); border-radius: 50%; background: radial-gradient(circle,rgba(77,214,158,.18),rgba(77,214,158,.025) 67%); box-shadow: 0 0 60px rgba(75,220,157,.12); animation: success-pop .62s cubic-bezier(.16,1,.3,1) both; }
+.update-return-button { margin-top: 21px; animation: scene-in .5s .35s cubic-bezier(.16,1,.3,1) both; }
 .success-check { width: 56px; height: 56px; display: grid; place-items: center; border-radius: 50%; background: linear-gradient(145deg,#71e6b5,#38b989); color: #062016; font-size: 30px; font-weight: 700; box-shadow: 0 7px 30px rgba(67,211,151,.3); }
 .success-sparkles { position: absolute; inset: 0; pointer-events: none; }
 .success-sparkles i { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: #91f0ca; animation: sparkle 1.1s ease-out both; }
