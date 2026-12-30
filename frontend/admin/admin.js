@@ -1,0 +1,886 @@
+(() => {
+    "use strict";
+
+    const state = {
+        session: null,
+        csrf: "",
+        route: "admin/overview",
+        userId: null,
+        user: null,
+        userTab: "actions",
+        currentServerOrder: [],
+        search: "",
+        userFilters: { status: "", type: "", online: false },
+        lastUpdated: null,
+        busy: false,
+    };
+
+    const $ = (selector, root = document) => root.querySelector(selector);
+    const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+    const workspace = $("#workspace");
+    const authView = $("#auth-view");
+    const appView = $("#admin-app");
+    const toastRegion = $("#toast-region");
+    const modalRoot = $("#modal-root");
+
+    function esc(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+            "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+        }[char]));
+    }
+
+    function fmtDate(value, withTime = false) {
+        if (!value) return "—";
+        const date = new Date(value);
+        if (Number.isNaN(date.getTime())) return esc(value);
+        return new Intl.DateTimeFormat("ru-RU", withTime
+            ? { dateStyle: "medium", timeStyle: "short" }
+            : { dateStyle: "medium" }).format(date);
+    }
+
+    function money(value) {
+        if (value === null || value === undefined || value === "") return "—";
+        const number = Number(value);
+        return Number.isFinite(number)
+            ? new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 2 }).format(number) + " ₽"
+            : esc(value);
+    }
+
+    function number(value) {
+        if (value === null || value === undefined || value === "") return "—";
+        return new Intl.NumberFormat("ru-RU", { maximumFractionDigits: 1 }).format(Number(value));
+    }
+
+    function badge(label, tone = "neutral") {
+        return `<span class="pill ${esc(tone === "neutral" ? "" : tone)}">${esc(label || "Неизвестно")}</span>`;
+    }
+
+    function toast(message, type = "success") {
+        const el = document.createElement("div");
+        el.className = `toast ${type === "error" ? "error" : type === "success" ? "success" : ""}`;
+        el.textContent = message;
+        toastRegion.append(el);
+        window.setTimeout(() => el.remove(), 3400);
+    }
+
+    function setLoading(message = "Загружаем данные…") {
+        workspace.innerHTML = `<div class="page-loading"><span class="spinner"></span>${esc(message)}</div>`;
+    }
+
+    function errorBlock(message, retry = true) {
+        workspace.innerHTML = `<section class="panel"><div class="error-state"><div class="empty-icon">!</div>${esc(message)}${retry ? '<div class="mt-16"><button class="button secondary" data-action="refresh">Повторить</button></div>' : ""}</div></section>`;
+    }
+
+    async function request(url, options = {}) {
+        const method = (options.method || "GET").toUpperCase();
+        const headers = new Headers(options.headers || {});
+        headers.set("X-Lumica-Web-Admin", "1");
+        if (method !== "GET" && method !== "HEAD") {
+            headers.set("X-Requested-With", "lumica-support");
+            if (state.csrf) headers.set("X-CSRF-Token", state.csrf);
+        }
+        if (options.body && !(options.body instanceof FormData) && typeof options.body !== "string") {
+            headers.set("Content-Type", "application/json");
+            options.body = JSON.stringify(options.body);
+        }
+        const response = await fetch(url, { credentials: "same-origin", cache: "no-store", ...options, method, headers });
+        if (options.raw) {
+            if (!response.ok) {
+                let message = `Ошибка ${response.status}`;
+                try { message = (await response.json()).error || message; } catch (_) { /* no-op */ }
+                throw new Error(message);
+            }
+            return response;
+        }
+        let data;
+        try { data = await response.json(); } catch (_) { data = {}; }
+        if (!response.ok || data.ok === false) {
+            if (response.status === 401) {
+                await loadSession();
+            }
+            throw new Error(data.error || `Ошибка ${response.status}`);
+        }
+        return data;
+    }
+
+    async function publicRequest(url, method = "GET", body = null) {
+        const headers = new Headers();
+        if (method !== "GET") { headers.set("X-Requested-With", "lumica-support"); if (state.csrf) headers.set("X-CSRF-Token", state.csrf); }
+        if (body !== null) headers.set("Content-Type", "application/json");
+        const response = await fetch(url, {
+            method, headers, credentials: "same-origin", cache: "no-store",
+            body: body === null ? undefined : JSON.stringify(body),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok || data.ok === false) throw new Error(data.error || `Ошибка ${response.status}`);
+        return data;
+    }
+
+    function fromBase64Url(value) {
+        const normalized = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+        const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+        return Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer;
+    }
+
+    function toBase64Url(value) {
+        const bytes = new Uint8Array(value);
+        let binary = "";
+        for (const byte of bytes) binary += String.fromCharCode(byte);
+        return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+    }
+
+    function decodePublicKeyOptions(options) {
+        const decoded = { ...options, challenge: fromBase64Url(options.challenge) };
+        if (options.user) decoded.user = { ...options.user, id: fromBase64Url(options.user.id) };
+        for (const key of ["allowCredentials", "excludeCredentials"]) {
+            if (Array.isArray(options[key])) {
+                decoded[key] = options[key].map((item) => ({ ...item, id: fromBase64Url(item.id) }));
+            }
+        }
+        return decoded;
+    }
+
+    function credentialToJSON(credential) {
+        const response = credential.response;
+        const payload = {
+            id: credential.id,
+            rawId: toBase64Url(credential.rawId),
+            type: credential.type,
+            response: {},
+        };
+        for (const key of ["clientDataJSON", "attestationObject", "authenticatorData", "signature", "userHandle"]) {
+            if (response[key]) payload.response[key] = toBase64Url(response[key]);
+        }
+        if (typeof response.getTransports === "function") payload.transports = response.getTransports();
+        return payload;
+    }
+
+    function requirePasskeySupport() {
+        if (!window.isSecureContext || !navigator.credentials || !window.PublicKeyCredential) {
+            throw new Error("Passkey доступен в современном браузере на HTTPS. Откройте Lumica по защищённому адресу.");
+        }
+    }
+
+    async function registerPasskey(name) {
+        requirePasskeySupport();
+        const data = await publicRequest("/api/web/mfa/passkey/register/options", "POST", {});
+        const credential = await navigator.credentials.create({ publicKey: decodePublicKeyOptions(data.options) });
+        if (!credential) throw new Error("Регистрация Passkey отменена");
+        const payload = credentialToJSON(credential);
+        const transports = payload.transports || [];
+        delete payload.transports;
+        await publicRequest("/api/web/mfa/passkey/register/verify", "POST", {
+            credential: payload,
+            transports,
+            name: String(name || "Passkey").trim().slice(0, 120),
+        });
+    }
+
+    async function authenticatePasskey() {
+        requirePasskeySupport();
+        const data = await publicRequest("/api/web/mfa/passkey/auth/options", "POST", {});
+        const credential = await navigator.credentials.get({ publicKey: decodePublicKeyOptions(data.options) });
+        if (!credential) throw new Error("Проверка Passkey отменена");
+        await publicRequest("/api/web/mfa/passkey/auth/verify", "POST", { credential: credentialToJSON(credential) });
+    }
+
+    function showAuth(html) {
+        appView.hidden = true;
+        authView.hidden = false;
+        authView.innerHTML = html;
+    }
+
+    async function loadSession() {
+        try {
+            const response = await fetch("/api/web/session", { credentials: "same-origin", cache: "no-store" });
+            const data = await response.json();
+            state.session = data;
+            state.csrf = data.csrf_token || "";
+            if (!data.authenticated || !data.user) {
+                renderLogin(data);
+                return;
+            }
+            if (!data.is_admin) {
+                showAuth(`<div class="auth-brand"><span class="brand-mark">L</span><div><h1>Lumica</h1><p>Доступ администратора не предоставлен.</p></div></div><p>Эта учётная запись не имеет административных прав.</p><div class="form-actions"><button class="button secondary" data-action="logout">Выйти</button><a class="button primary" href="/tickets">Открыть поддержку</a></div>`);
+                return;
+            }
+            if (!data.mfa?.passed) {
+                renderMfa(data);
+                return;
+            }
+            authView.hidden = true;
+            appView.hidden = false;
+            $("#profile-name").textContent = data.user.name || "Администратор";
+            $("#profile-avatar").textContent = (data.user.name || "L").trim().charAt(0).toUpperCase();
+            $("#connection-label").textContent = "Сессия защищена";
+            $("#connection-dot").className = "connection-dot good";
+            $("#connection-time").textContent = "MFA подтверждена";
+            const hash = location.hash.replace(/^#\/?/, "");
+            if (hash) state.route = hash;
+            await renderRoute();
+        } catch (error) {
+            showAuth(`<div class="auth-brand"><span class="brand-mark">L</span><div><h1>Lumica</h1><p>Административная панель</p></div></div><div class="error-state">Не удалось проверить сессию: ${esc(error.message)}</div><button class="button primary full" data-action="reload">Повторить</button>`);
+        }
+    }
+
+    function renderLogin(data = {}) {
+        const error = new URLSearchParams(location.search).get("error") === "telegram"
+            ? "Не удалось завершить вход через Telegram. Повторите попытку."
+            : "";
+        showAuth(`
+            <div class="auth-brand"><span class="brand-mark">L</span><div><h1>Lumica Admin</h1><p>Защищённое рабочее пространство</p></div></div>
+            <p>Войдите через Telegram или используйте персональные Support ID и Support Key.</p>
+            ${error ? `<p class="auth-error">${esc(error)}</p>` : ""}
+            ${data.telegram_login ? '<a class="button primary full" href="/auth/telegram/start">Продолжить через Telegram</a>' : '<div class="notice warning">Telegram Login пока не настроен на сервере.</div>'}
+            <div class="auth-separator">или через Support ID</div>
+            <form class="auth-form" id="web-login-form">
+                <label class="form-field"><span class="field-label">Support ID</span><input class="field" name="support_id" autocomplete="username" required placeholder="Ваш логин"></label>
+                <label class="form-field"><span class="field-label">Support Key</span><input class="field" type="password" name="support_key" autocomplete="current-password" required placeholder="Ваш ключ"></label>
+                <button class="button primary full" type="submit">Войти</button>
+                <p class="muted" id="auth-error"></p>
+            </form>
+        `);
+    }
+
+    function renderMfa(data) {
+        const mfa = data.mfa || {};
+        const passkeyCount = Number(mfa.passkey_count || 0);
+        const hasPasskey = passkeyCount > 0;
+        const hasTotp = Boolean(mfa.totp_enrolled || mfa.totp_pending || (mfa.enrolled && !Object.hasOwn(mfa, "totp_enrolled")));
+        const canEnrollPasskey = Boolean(mfa.can_enroll_passkey);
+        const canEnrollTotp = Boolean(mfa.can_enroll);
+        const setupRequired = !mfa.enrolled && !canEnrollPasskey && !canEnrollTotp;
+        showAuth(`
+            <div class="auth-brand"><span class="brand-mark">L</span><div><h1>Подтверждение администратора</h1><p>Дополнительная защита рабочей области</p></div></div>
+            <p>Подтвердите вход с помощью Passkey или резервного кода TOTP.</p>
+            ${setupRequired ? `<div class="notice warning">Для этой учётной записи MFA ещё не настроена. Выполните первый вход через Telegram или настройте фактор командой scripts/support_mfa.py на сервере.</div>${data.telegram_login ? '<a class="button primary full" href="/auth/telegram/start">Войти через Telegram для настройки</a>' : ''}` : ''}
+            ${hasPasskey ? '<button class="button primary full" data-action="mfa-passkey">Подтвердить с помощью Passkey</button><p class="muted">Windows Hello, Touch ID, Face ID или аппаратный ключ безопасности.</p>' : ''}
+            ${canEnrollPasskey ? `<div class="panel section-gap"><h3>Настроить Passkey</h3><label class="form-field"><span class="field-label">Название ключа</span><input id="passkey-name-auth" class="field" maxlength="120" value="Этот компьютер"></label><button class="button secondary full mt-12" data-action="register-passkey-auth">Добавить Passkey</button></div>` : ''}
+            ${hasTotp ? `<div class="auth-separator">или резервный код TOTP</div><form id="mfa-form" class="auth-form"><label class="form-field"><span class="field-label">Код подтверждения</span><input class="field mono" name="code" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="8" required placeholder="000000"></label><button class="button secondary full" type="submit">Подтвердить код</button><p class="muted" id="auth-error"></p></form>` : canEnrollTotp ? '<button class="button ghost full mt-12" data-action="mfa-setup">Настроить резервный TOTP</button>' : ''}
+            <div class="form-actions"><button class="button ghost" data-action="logout">Выйти</button></div>
+        `);
+    }
+
+    function renderMfaSetup(data) {
+        showAuth(`
+            <div class="auth-brand"><span class="brand-mark">L</span><div><h1>Настройка TOTP</h1><p>Добавьте аккаунт в приложение-аутентификатор</p></div></div>
+            <div class="notice">Отсканируйте QR-код из URI или введите секрет вручную. Не отправляйте его никому.</div>
+            <div class="panel section-gap"><span class="field-label">Секрет</span><div class="copy-value"><code id="mfa-secret">${esc(data.secret)}</code><button class="button small secondary" data-action="copy-secret">Копировать</button></div><span class="field-label mt-12">URI</span><code class="mono uri-code">${esc(data.uri)}</code></div>
+            <form id="mfa-form" class="auth-form"><label class="form-field"><span class="field-label">Код из приложения</span><input class="field mono" name="code" inputmode="numeric" required minlength="6" maxlength="8" placeholder="000000"></label><button class="button primary full" type="submit">Подтвердить и включить защиту</button><p id="auth-error" class="muted"></p></form>
+            <button class="button ghost full" data-action="logout">Выйти</button>
+        `);
+    }
+
+    function pageHeader(title, subtitle, actions = "") {
+        return `<div class="page-heading"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h2>${esc(title)}</h2><p>${esc(subtitle || "")}</p></div><div class="button-row">${actions}</div></div>`;
+    }
+
+    function panel(title, body, extra = "") {
+        return `<section class="panel"><div class="panel-header"><h3>${title}</h3>${extra}</div>${body}</section>`;
+    }
+
+    function stat(label, value, note = "", icon = "◌", tone = "purple") {
+        return `<div class="stat-card stat-accent-${esc(tone)}"><div class="stat-label">${esc(label)}</div><div class="stat-value">${value}</div><div class="stat-foot">${esc(note)}</div><span class="stat-symbol">${icon}</span></div>`;
+    }
+
+    function table(headers, rows, empty = "Нет данных") {
+        return `<div class="table-wrap"><table><thead><tr>${headers.map((h) => `<th>${h}</th>`).join("")}</tr></thead><tbody>${rows || `<tr><td colspan="${headers.length}" class="empty-state">${esc(empty)}</td></tr>`}</tbody></table></div>`;
+    }
+
+    function activeNav() {
+        $$(".nav-item").forEach((item) => {
+            let active = item.dataset.route === state.route || (state.route.startsWith("users/") && item.dataset.route === "users");
+            if (item.dataset.navParent === "admin" && state.route.startsWith("admin/")) active = true;
+            if (state.route === "admin/payments" && item.dataset.route === "admin/finance") active = true;
+            if (state.route === "admin/broadcasts" && item.dataset.route === "admin/notifications") active = true;
+            item.classList.toggle("active", active);
+        });
+    }
+
+    function titleForRoute(route) {
+        const titles = {
+            users: "Пользователи", "admin/overview": "Обзор", "admin/applications": "Заявки",
+            "admin/payments": "Платежи", "admin/finance": "Финансы", "admin/notifications": "Центр событий",
+            "admin/broadcasts": "Рассылки", servers: "Сервера", settings: "Настройки",
+        };
+        return titles[route] || (route.startsWith("users/") ? "Карточка пользователя" : "Lumica Admin");
+    }
+
+    async function renderRoute() {
+        if (state.busy) return;
+        state.busy = true;
+        state.lastUpdated = new Date();
+        $("#page-title").textContent = titleForRoute(state.route);
+        activeNav();
+        setLoading();
+        try {
+            if (state.route === "admin/overview") await pageOverview();
+            else if (state.route === "users") await pageUsers();
+            else if (state.route.startsWith("users/")) await pageUserDetail(Number(state.route.split("/")[1]));
+            else if (state.route === "admin/applications") await pageApplications();
+            else if (state.route === "admin/payments") await pagePayments();
+            else if (state.route === "admin/finance") await pageFinance();
+            else if (state.route === "admin/notifications") await pageEvents();
+            else if (state.route === "admin/broadcasts") await pageBroadcasts();
+            else if (state.route === "servers") await pageServers();
+            else if (state.route === "settings") await pageSettings();
+            else { state.route = "admin/overview"; await pageOverview(); }
+            $("#last-update").textContent = `Обновлено ${new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(state.lastUpdated)}`;
+            activeNav();
+        } catch (error) {
+            errorBlock(error.message || "Не удалось загрузить данные");
+        } finally {
+            state.busy = false;
+        }
+    }
+
+    async function pageOverview() {
+        const [status, usersData, financeData, appsData, paymentsData, onlineData] = await Promise.all([
+            request("/api/admin/status"),
+            request("/api/admin/users"),
+            request("/api/admin/finance/summary").catch(() => ({ summary: null })),
+            request("/api/admin/applications").catch(() => ({ applications: [] })),
+            request("/api/admin/payment-requests?status=pending").catch(() => ({ data: [] })),
+            request("/api/admin/online").catch(() => ({})),
+        ]);
+        const users = usersData.users || [];
+        const apps = appsData.applications || [];
+        const pendingApps = apps.filter((item) => ["pending", "new", "created"].includes(String(item.status).toLowerCase()));
+        const pendingPayments = paymentsData.data || [];
+        const panels = status.panels || [];
+        const onlineUsers = Array.isArray(onlineData.user_ids) ? onlineData.user_ids.length : (onlineData.count || 0);
+        const summary = financeData.summary || {};
+        $("#nav-users-count").textContent = users.length || "";
+        $("#nav-applications-count").textContent = pendingApps.length || "";
+        $("#nav-payments-count").textContent = pendingPayments.length || "";
+        const panelRows = panels.slice(0, 6).map((p) => `<div class="data-row"><div><strong>${esc(p.name || p.id)}</strong><small>${esc(p.region || p.provider || "Серверная панель")}</small></div><div class="data-row-value">${badge(p.health_status || (p.ok ? "online" : "unknown"), p.health_status === "green" || p.ok ? "success" : p.health_status === "red" ? "danger" : "warning")}</div></div>`).join("");
+        const appRows = pendingApps.slice(0, 5).map((a) => `<div class="data-row"><div><strong>${esc(a.full_name || a.name || `Заявка #${a.id}`)}</strong><small>${esc(a.username ? `@${a.username}` : `ID ${a.telegram_id || "—"}`)} · ${fmtDate(a.created_at)}</small></div><button class="button small secondary" data-route="admin/applications">Открыть</button></div>`).join("");
+        const paymentRows = pendingPayments.slice(0, 5).map((p) => `<div class="data-row"><div><strong>${esc(p.payer_name || `Плательщик #${p.payer_user_id}`)}</strong><small>${money(p.amount)} · ${fmtDate(p.created_at)}</small></div><button class="button small secondary" data-route="admin/payments">Проверить</button></div>`).join("");
+        workspace.innerHTML = `
+            ${pageHeader("Обзор", "Ключевые показатели Lumica, платежи и состояние инфраструктуры.", '<button class="button secondary" data-action="refresh">↻ Обновить данные</button>')}
+            <div class="grid stats-grid">
+                ${stat("Пользователи", number(users.length), "Управляемые записи", "◉")}
+                ${stat("Активные подключения", number(onlineUsers), "По данным онлайн-мониторинга", "⌁", "blue")}
+                ${stat("Ожидают оплаты", number(pendingPayments.length), "Платёжные заявки", "₽", "amber")}
+                ${stat("Заявки на подключение", number(pendingApps.length), "Требуют решения", "▤", "green")}
+                ${stat("Прогноз поступлений", money(summary.receipts), summary.month || "Текущий расчёт", "↗", "green")}
+                ${stat("Долг", money(summary.debt?.amount), `${number(summary.debt?.count || 0)} должников`, "!", "amber")}
+            </div>
+            <div class="grid two-col section-gap">
+                ${panel("Состояние серверов", `<div class="data-list">${panelRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все серверы →</button>')}
+                ${panel("Платежи на проверке", `<div class="data-list">${paymentRows || '<div class="empty-state">Нет ожидающих платежей</div>'}</div>`, '<button class="button small ghost" data-route="admin/payments">Все платежи →</button>')}
+                ${panel("Новые заявки", `<div class="data-list">${appRows || '<div class="empty-state">Новых заявок нет</div>'}</div>`, '<button class="button small ghost" data-route="admin/applications">Все заявки →</button>')}
+                ${panel("Финансовый результат", `<div class="kv-grid"><div class="kv"><span>Поступления</span><strong>${money(summary.receipts)}</strong></div><div class="kv"><span>Расходы</span><strong>${money(summary.expenses)}</strong></div><div class="kv"><span>Результат</span><strong>${money(summary.income)}</strong></div></div><p class="muted mt-12">Задолженность не включена в фактические поступления.</p>`, '<button class="button small ghost" data-route="admin/finance">Финансы →</button>')}
+            </div>`;
+    }
+
+    async function pageUsers(query = "") {
+        const [data, online] = await Promise.all([
+            request("/api/admin/users"), request("/api/admin/online").catch(() => ({})),
+        ]);
+        const users = data.users || [];
+        const onlineSet = new Set(online.user_ids || []);
+        const term = query.trim().toLowerCase();
+        const filters = state.userFilters;
+        const filtered = users.filter((u) => {
+            const matchesTerm = !term || [u.name, u.username, u.telegram_id, u.id].some((v) => String(v ?? "").toLowerCase().includes(term));
+            const matchesStatus = !filters.status || (u.subscription_status || "none") === filters.status;
+            const matchesType = !filters.type || (u.subscription_type || "personal") === filters.type;
+            const matchesOnline = !filters.online || onlineSet.has(u.id);
+            return matchesTerm && matchesStatus && matchesType && matchesOnline;
+        });
+        const rows = filtered.map((u) => `
+            <tr class="clickable-row" data-open-user="${u.id}">
+                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${u.username ? `@${esc(u.username)}` : `ID ${esc(u.telegram_id || "—")}`}</small></div></div></td>
+                <td class="mono">${esc(u.id)}</td><td>${esc(u.subscription_type || "personal")}</td>
+                <td>${badge(u.subscription_status || "не задана", u.subscription_status === "active" ? "success" : u.subscription_status === "expired" ? "danger" : "warning")}</td>
+                <td>${fmtDate(u.access_until)}</td><td>${money(u.price_amount)}</td><td>${u.group_id ? `#${esc(u.group_id)}` : "—"}</td>
+                <td>${number((u.servers || []).length)}</td><td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
+            </tr>`).join("");
+        workspace.innerHTML = `${pageHeader("Пользователи", "Поиск и управление клиентами, подписками и устройствами.", `<span class="muted">${filtered.length} из ${users.length}</span><button class="button primary" data-action="create-user">＋ Добавить пользователя</button>`)}
+            <section class="panel"><div class="toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username, Telegram ID или ID"><button class="button secondary" data-action="users-search">Найти</button>
+                <select class="select filter-select" id="users-status-filter"><option value="">Все статусы</option><option value="active" ${filters.status === "active" ? "selected" : ""}>Активные</option><option value="expired" ${filters.status === "expired" ? "selected" : ""}>Истекшие</option><option value="paused" ${filters.status === "paused" ? "selected" : ""}>Приостановленные</option><option value="none" ${filters.status === "none" ? "selected" : ""}>Без подписки</option></select>
+                <select class="select filter-select" id="users-type-filter"><option value="">Все типы</option><option value="personal" ${filters.type === "personal" ? "selected" : ""}>Личные</option><option value="family_admin" ${filters.type === "family_admin" ? "selected" : ""}>Администраторы групп</option><option value="family_member" ${filters.type === "family_member" ? "selected" : ""}>Участники групп</option></select>
+                <label class="checkbox-row"><input id="users-online-filter" type="checkbox" ${filters.online ? "checked" : ""}> Только онлайн</label></div><div class="toolbar-right"><button class="button ghost" data-action="users-reset">Сбросить</button></div></div>
+            ${table(["Пользователь", "ID", "Тип", "Статус", "Окончание", "Стоимость", "Группа", "Сервера", "Подключение"], rows, "Пользователи не найдены")}</section>`;
+    }
+
+    async function pageUserDetail(userId) {
+        if (!Number.isInteger(userId) || userId < 1) throw new Error("Некорректный ID пользователя");
+        const [overviewData, bindingData, deviceData, eventData] = await Promise.all([
+            request(`/api/admin/users/${userId}/overview`),
+            request(`/api/admin/users/${userId}/bindings`).catch(() => ({ bindings: [] })),
+            request(`/api/admin/devices?user_id=${userId}`).catch(() => ({ devices: [], records: [] })),
+            request(`/api/admin/audit/events?limit=100`).catch(() => ({ events: [] })),
+        ]);
+        const data = overviewData.overview || overviewData;
+        state.user = data;
+        const user = data.user || {};
+        const sub = data.subscription || {};
+        const group = data.group;
+        const devices = deviceData.devices || [];
+        const records = (deviceData.records || []).filter((x) => Number(x.user_id) === userId);
+        const bindings = bindingData.bindings || bindingData.accounts || [];
+        const events = (eventData.events || []).filter((x) => x.subject_user_id === userId);
+        const tab = state.userTab;
+        const tabs = [["actions", "Действия"], ["renew", "Продлить"], ["subscriptions", "Подписки"], ["group", "Группа"], ["devices", "Устройства"], ["history", "История"]];
+        let body = "";
+        if (tab === "actions") body = `
+            <form id="user-identity-form" class="form-grid">
+                <label class="form-field"><span class="field-label">Отображаемое имя</span><input class="field" name="name" value="${esc(user.name || "")}"></label>
+                <label class="form-field"><span class="field-label">Username</span><input class="field" name="username" value="${esc(user.username || "")}" placeholder="без @"></label>
+                <label class="form-field"><span class="field-label">Telegram ID</span><input class="field mono" name="telegram_id" value="${esc(user.telegram_id || "")}"></label>
+                <div class="form-field"><span class="field-label">Статус подписки</span><div class="data-row">${badge(sub.status || "не задан", sub.status === "active" ? "success" : "warning")} ${sub.is_frozen ? badge("Заморожена", "danger") : ""}</div></div>
+                <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить данные</button><button class="button secondary" type="button" data-action="toggle-freeze" data-user-id="${userId}" data-frozen="${sub.is_frozen ? "1" : "0"}">${sub.is_frozen ? "Разморозить" : "Заморозить"}</button></div>
+            </form>
+            <div class="notice warning section-gap">Изменение Telegram ID требует особой осторожности: проверьте, что новый ID принадлежит этому пользователю.</div>`;
+        else if (tab === "renew") body = `
+            <div class="grid two-col"><div class="kv"><span>Текущая дата окончания</span><strong>${fmtDate(sub.access_until)}</strong></div><div class="kv"><span>Текущая стоимость</span><strong>${money(sub.price_amount)}</strong></div></div>
+            <form id="user-subscription-form" class="form-grid section-gap">
+                <label class="form-field"><span class="field-label">Статус</span><select class="select" name="status"><option value="active" ${sub.status === "active" ? "selected" : ""}>Активна</option><option value="expired" ${sub.status === "expired" ? "selected" : ""}>Истекла</option><option value="paused" ${sub.status === "paused" ? "selected" : ""}>Приостановлена</option><option value="canceled" ${sub.status === "canceled" ? "selected" : ""}>Отменена</option><option value="inactive" ${sub.status === "inactive" ? "selected" : ""}>Неактивна</option><option value="lifetime" ${sub.status === "lifetime" ? "selected" : ""}>Бессрочная</option></select></label>
+                <label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" type="number" min="0" step="0.01" name="price_amount" value="${esc(sub.price_amount || "0")}"></label>
+                <label class="form-field"><span class="field-label">Дата окончания</span><input class="field" type="date" name="access_until" value="${esc((sub.access_until || "").slice(0, 10))}"></label>
+                <label class="form-field"><span class="field-label">День оплаты</span><input class="field" type="number" min="1" max="31" name="billing_day" value="${esc(sub.billing_day || "")}"></label>
+                <label class="form-field"><span class="field-label">Реквизиты / комментарий оплаты</span><input class="field" name="billing_details" value="${esc(sub.billing_details || "")}"></label>
+                <label class="form-field"><span class="field-label">Тип подписки</span><select class="select" name="subscription_type"><option value="personal" ${(user.subscription_type || "personal") === "personal" ? "selected" : ""}>Личная</option><option value="family_admin" ${user.subscription_type === "family_admin" ? "selected" : ""}>Администратор группы</option><option value="family_member" ${user.subscription_type === "family_member" ? "selected" : ""}>Участник группы</option></select></label><label class="form-field"><span class="field-label">ID группы (для участника)</span><input class="field" name="group_id" type="number" min="1" value="${esc(user.group_id || data.administered_groups?.[0]?.id || "")}" placeholder="ID существующей группы"></label>
+                <label class="form-field full"><span class="field-label">Заметки</span><textarea class="textarea" name="notes">${esc(sub.notes || "")}</textarea></label>
+                <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить подписку</button><button class="button secondary" type="button" data-action="manual-extend" data-user-id="${userId}">Продлить на месяц</button></div>
+            </form>`;
+        else if (tab === "subscriptions") {
+            const sourceRows = bindings.map((b) => `<tr><td>${esc(b.panel_name || b.panel_id || "Панель")}</td><td>${esc(b.identifier || b.email || b.username || "—")}</td><td>${badge(b.status || "—", b.status === "active" ? "success" : "warning")}</td><td>${esc(b.inbound_remark || b.external_inbound_id || "—")}</td></tr>`).join("");
+            state.currentServerOrder = (data.server_priority?.servers || []).map((item) => item.panel_id);
+            const orderRows = (data.server_priority?.servers || []).map((item, index) => `<div class="data-row"><div><strong>${index === 0 ? "Primary" : `Fallback ${index}`}</strong><small>${esc(item.name || item.panel_id)}</small></div><div class="button-row"><button class="button small secondary" data-order-up="${index}" ${index === 0 ? "disabled" : ""}>↑</button><button class="button small secondary" data-order-down="${index}" ${index === state.currentServerOrder.length - 1 ? "disabled" : ""}>↓</button></div></div>`).join("");
+            body = `<div class="kv-grid"><div class="kv"><span>Активных подключений</span><strong>${number(data.connections?.active)}</strong></div><div class="kv"><span>Всего записей</span><strong>${number(data.connections?.total)}</strong></div><div class="kv"><span>Лимит</span><strong>${number(data.connections?.limit)}</strong></div></div><div class="grid two-col section-gap"><div>${panel("Primary / Fallback", `<div id="server-order-list" class="data-list">${orderRows || '<div class="empty-state">Серверы для пользователя не определены</div>'}</div><div class="button-row mt-12"><button class="button primary" data-action="save-server-order" data-user-id="${userId}">Сохранить порядок</button><button class="button ghost" data-action="reset-server-order" data-user-id="${userId}">Автовыбор</button></div>`)}</div><div>${panel("Мульти-подписка", `<p class="muted">Обновить источники, проверить статус и получить персональную ссылку.</p><div class="button-row"><button class="button primary" data-action="load-bulk" data-user-id="${userId}">Обновить данные</button><button class="button secondary" data-action="bulk-probe" data-user-id="${userId}">Проверить источники</button></div><div id="bulk-result" class="section-gap"></div>`)}</div></div><div class="section-gap">${table(["Панель", "Клиент", "Статус", "Inbound"], sourceRows, "Привязки не найдены")}</div>`;
+        } else if (tab === "group") {
+            const members = (data.administered_groups || []).flatMap((g) => (g.members || []).map((m) => `<tr><td>${esc(g.name || `Группа #${g.id}`)}</td><td>${esc(m.name || `#${m.id}`)}</td><td>${esc(m.username ? `@${m.username}` : "—")}</td><td>${badge(m.subscription_status || "—")}</td><td><button class="button small secondary" data-open-user="${m.id}">Открыть</button></td></tr>`)).join("");
+            body = group ? `<div class="kv-grid"><div class="kv"><span>Группа</span><strong>${esc(group.name || `#${group.id}`)}</strong></div><div class="kv"><span>Администратор</span><strong>${esc(group.admin_name || "—")}</strong></div><div class="kv"><span>Роль</span><strong>${group.is_admin ? "Администратор" : "Участник"}</strong></div></div>` : '<div class="empty-state">Пользователь не состоит в группе.</div>';
+            body += `<div class="section-gap">${table(["Группа", "Участник", "Username", "Подписка", ""], members, "Нет участников в группах пользователя")}</div>`;
+        } else if (tab === "devices") {
+            const deviceRows = devices.map((d) => `<tr><td>${esc(d.model || "Неизвестное устройство")}</td><td>${esc([d.os, d.os_version].filter(Boolean).join(" ") || "—")}</td><td>${number(d.hwid_count)}</td><td>${fmtDate(d.first_seen)}</td><td>${fmtDate(d.last_seen)}</td><td>${esc((d.apps || []).join(", ") || "—")}</td></tr>`).join("");
+            body = table(["Модель", "ОС", "HWID", "Первое обнаружение", "Последнее", "Клиенты"], deviceRows, "Устройства не обнаружены");
+            body += `<p class="muted mt-12">Показано ${records.length} исходных записей обнаружения. Удаление HWID доступно только отдельной операцией и может повлиять на подключение.</p>`;
+        } else {
+            body = table(["Дата", "Действие", "Автор", "Изменения"], events.map((e) => `<tr><td>${fmtDate(e.created_at, true)}</td><td>${esc(e.action)}</td><td>${esc(e.actor || "—")}</td><td>${esc(JSON.stringify(e.changes || {}))}</td></tr>`).join(""), "В истории пока нет событий");
+        }
+        workspace.innerHTML = `
+            <div class="breadcrumbs"><button class="button ghost small" data-route="users">← Пользователи</button><span>/</span><span>Пользователь #${userId}</span></div>
+            <div class="user-profile-head"><span class="profile-avatar large">${esc((user.name || user.username || "?").slice(0,1).toUpperCase())}</span><div class="user-profile-main"><h2>${esc(user.name || "Без имени")}</h2><p>${user.username ? `@${esc(user.username)} · ` : ""}Telegram ID: ${esc(user.telegram_id || "—")} · Внутренний ID: ${userId}</p></div><div>${badge(sub.status || "без подписки", sub.status === "active" ? "success" : "warning")}</div></div>
+            <div class="grid stats-grid compact-stats">${stat("До окончания", fmtDate(sub.access_until), "Подписка", "◷")}${stat("Стоимость", money(sub.price_amount), "За период", "₽", "green")}${stat("Устройства", number(devices.length), "Обнаружено", "⌘", "blue")}${stat("Подключения", number(data.connections?.active), `из ${number(data.connections?.limit)} доступных`, "⌁", "purple")}</div>
+            <div class="subnav">${tabs.map(([key, label]) => `<button class="${tab === key ? "active" : ""}" data-user-tab="${key}">${label}</button>`).join("")}</div>
+            ${panel(tabs.find((x) => x[0] === tab)?.[1] || "Данные", body)}
+        `;
+    }
+
+    async function pageApplications() {
+        const data = await request("/api/admin/applications");
+        const items = data.applications || [];
+        const rows = items.map((item) => `<tr><td><strong>${esc(item.full_name || item.tg_name || `Заявка #${item.id}`)}</strong><small>${item.username ? `@${esc(item.username)}` : `Telegram ID ${esc(item.telegram_id || "—")}`}</small></td><td>${esc(item.subscription_type || item.type || "—")}</td><td>${fmtDate(item.created_at, true)}</td><td>${badge(item.status || "—", ["approved", "accepted"].includes(item.status) ? "success" : ["rejected", "cancelled"].includes(item.status) ? "danger" : "warning")}</td><td>${item.status === "pending" || item.status === "new" ? `<div class="button-row"><button class="button small primary" data-action="approve-application" data-id="${item.id}">Одобрить</button><button class="button small danger" data-action="reject-application" data-id="${item.id}">Отклонить</button></div>` : "—"}</td></tr>`).join("");
+        workspace.innerHTML = `${pageHeader("Заявки", "Заявки на подключение из Telegram. Решение синхронизируется с ботом.", `<span class="muted">Всего: ${items.length}</span>`)}${panel("Все заявки", table(["Заявитель", "Тип", "Создана", "Статус", "Действия"], rows, "Заявок пока нет"))}`;
+    }
+
+    async function pagePayments() {
+        const data = await request("/api/admin/payment-requests");
+        const items = data.data || [];
+        const rows = items.map((item) => `<tr><td><strong>${esc(item.payer_name || `Плательщик #${item.payer_user_id}`)}</strong><small>${item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "—")}`}</small></td><td>${money(item.amount)}</td><td>${(item.subscriptions || []).map((s) => esc(s.user_name)).join(", ") || "—"}</td><td>${fmtDate(item.created_at, true)}</td><td>${badge(item.status, item.status === "extended" ? "success" : item.status === "rejected" ? "danger" : item.status === "pending" ? "warning" : "neutral")}</td><td><div class="button-row">${item.has_receipt ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">Чек</button>` : ""}${item.status === "pending" ? `<button class="button small primary" data-action="confirm-payment" data-id="${item.id}">Подтвердить</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">Отклонить</button>` : item.status === "confirmed" ? `<button class="button small primary" data-action="extend-payment" data-id="${item.id}">Продлить</button><button class="button small secondary" data-action="skip-payment" data-id="${item.id}">Пропустить</button>` : "—"}</div></td></tr>`).join("");
+        workspace.innerHTML = `${pageHeader("Финансы · Платёжные заявки", "Проверка платежных заявок. Оригиналы чеков остаются в Telegram и не сохраняются на VPS.", `<button class="button secondary" data-route="admin/finance">← К финансам</button>`)}<div class="subnav"><button data-route="admin/finance">Прогноз и расходы</button><button class="active" data-route="admin/payments">Платёжные заявки</button></div>${panel("Платёжные заявки", table(["Плательщик", "Сумма", "За кого", "Дата", "Статус", "Действия"], rows, "Платёжных заявок пока нет"))}`;
+    }
+
+    async function pageFinance() {
+        const data = await request("/api/admin/finance/summary");
+        const s = data.summary || {};
+        const byDay = s.by_day || {};
+        const debtors = s.debtors || [];
+        const days = Object.entries(byDay).map(([key, v]) => `<div class="data-row"><div><strong>${key === "none" ? "Без дня оплаты" : key === "other" ? "Другие даты" : `День ${key}`}</strong><small>${number(v.payers)} плательщиков</small></div><div class="data-row-value">${money(v.amount)}</div></div>`).join("");
+        const debtorRows = debtors.map((d) => `<tr><td><strong>${esc(d.name)}</strong><small>${d.username ? `@${esc(d.username)}` : `ID ${d.user_id}`}</small></td><td>${money(d.amount)}</td><td>${number(d.periods)}</td><td>${fmtDate(d.due_date)}</td><td><button class="button small secondary" data-open-user="${d.user_id}">Профиль</button></td></tr>`).join("");
+        workspace.innerHTML = `${pageHeader("Финансы", "Прогноз подписочных поступлений, расходы и задолженность.", `<button class="button secondary" data-route="admin/payments">Платёжные заявки →</button>`)}
+            <div class="subnav"><button class="active" data-route="admin/finance">Прогноз и расходы</button><button data-route="admin/payments">Платёжные заявки</button><span class="muted subnav-note">Расчёт на ${fmtDate(s.today)}</span></div>
+            <div class="grid stats-grid">${stat("Ожидаемые поступления", money(s.receipts), `${number(s.payers)} плательщиков`, "↗", "green")}${stat("Расходы", money(s.expenses), "Регулярные расходы в месяц", "↘", "amber")}${stat("Результат", money(s.income), "Поступления минус расходы", "₽", Number(s.income) >= 0 ? "green" : "red")}${stat("Задолженность", money(s.debt?.amount), `${number(s.debt?.count)} должников`, "!", "amber")}</div>
+            ${panel("Фактические поступления", `<div class="notice warning">Фактическая финансовая лента пока не подключена. В проекте существуют отдельные модели Payment и PaymentRequest; перед суммированием их нужно сопоставить и исключить двойной учёт. Подтверждение платежей доступно в разделе платёжных заявок.</div>`, '<button class="button small secondary" data-route="admin/payments">Открыть заявки →</button>')}
+            <div class="grid two-col section-gap">${panel("Прогноз по дням оплаты", `<div class="data-list">${days || '<div class="empty-state">Нет данных по дням оплаты</div>'}</div>`)}${panel("Ближайший платёж", s.next_payment ? `<div class="kv-grid"><div class="kv"><span>Дата</span><strong>${fmtDate(s.next_payment.date)}</strong></div><div class="kv"><span>Сумма</span><strong>${money(s.next_payment.amount)}</strong></div><div class="kv"><span>Плательщики</span><strong>${number(s.next_payment.payers)}</strong></div></div>` : '<div class="empty-state">Ближайший платёж не рассчитан</div>')}</div>
+            ${panel("Регулярные расходы", `<form id="expenses-form" class="form-grid"><label class="form-field"><span class="field-label">Расходы в месяц, ₽</span><input class="field" name="amount" type="number" min="0" step="0.01" value="${esc(s.expenses || "0")}"></label><div class="form-field form-actions"><button class="button primary" type="submit">Сохранить расходы</button></div></form><p class="muted">Это регулярная сумма для расчёта результата, а не бухгалтерская запись о фактической оплате.</p>`)}
+            ${panel("Должники", table(["Плательщик", "Долг", "Периодов", "Срок оплаты", ""], debtorRows, "Должников нет"))}`;
+    }
+
+    async function pageEvents() {
+        const data = await request("/api/admin/audit/events?limit=200");
+        const events = data.events || [];
+        const rows = events.map((e) => `<div class="event-row"><span class="event-dot"></span><div><strong>${esc(e.action)}</strong><p>${esc(e.subject || "Система")} · ${esc(JSON.stringify(e.changes || {}))}</p></div><time>${fmtDate(e.created_at, true)}</time></div>`).join("");
+        workspace.innerHTML = `${pageHeader("Уведомления", "История действий администратора. Инфраструктурные инциденты будут подключены отдельным источником.", `<button class="button secondary" data-route="admin/broadcasts">Рассылки →</button>`)}<div class="subnav"><button class="active" data-route="admin/notifications">События</button><button data-route="admin/broadcasts">Рассылки</button></div>${panel("Журнал действий", rows || '<div class="empty-state">Событий пока нет</div>')}`;
+    }
+
+    async function pageBroadcasts() {
+        const usersData = await request("/api/admin/users");
+        const users = usersData.users || [];
+        workspace.innerHTML = `${pageHeader("Уведомления · Рассылки", "Отправка сообщений выбранным клиентам через Telegram.", `<button class="button secondary" data-route="admin/notifications">← К событиям</button>`)}<div class="subnav"><button data-route="admin/notifications">События</button><button class="active" data-route="admin/broadcasts">Рассылки</button></div>
+            ${panel("Новая рассылка", `<form id="broadcast-form" class="form-grid">
+                <label class="form-field"><span class="field-label">Тип сообщения</span><select class="select" name="type"><option value="news">Новости</option><option value="important">Важное</option><option value="maintenance">Технические работы</option><option value="ad">Объявление</option></select></label>
+                <label class="form-field"><span class="field-label">Аудитория</span><select class="select" name="audience"><option value="all">Все найденные клиенты (${users.length})</option><option value="active">С выбором вручную — см. список</option></select></label>
+                <label class="form-field full"><span class="field-label">Текст сообщения</span><textarea class="textarea" name="text" required maxlength="4096" placeholder="Текст рассылки…"></textarea></label>
+                <div class="form-field full"><span class="field-label">Выбрать получателей (по умолчанию все)</span><div class="recipient-list">${users.map((u) => `<label class="checkbox-row"><input type="checkbox" name="user_ids" value="${u.id}" checked> ${esc(u.name || `#${u.id}`)} ${u.username ? `(@${esc(u.username)})` : ""}</label>`).join("")}</div></div>
+                <div class="form-field full form-actions"><span class="muted">Перед отправкой проверьте аудиторию и текст.</span><button class="button primary" type="submit">Отправить рассылку</button></div>
+            </form>`)}
+        `;
+    }
+
+    async function pageServers() {
+        const [data, status] = await Promise.all([request("/api/admin/panels"), request("/api/admin/status")]);
+        const panels = data.panels || [];
+        const statusById = new Map((status.panels || []).map((p) => [p.id, p]));
+        const cards = panels.map((p) => {
+            const m = statusById.get(p.id) || {};
+            return `<article class="server-card" data-open-server="${esc(p.id)}"><div class="server-title"><div><h3>${esc(p.name || p.id)}</h3><p>${esc(p.region || p.provider || "")}</p></div>${badge(p.health_status || (m.ok ? "online" : "unknown"), p.health_status === "green" || m.ok ? "success" : p.health_status === "red" ? "danger" : "warning")}</div><div class="server-metrics"><div class="metric-mini"><span>CPU</span><strong>${m.cpu_pct == null ? "—" : `${number(m.cpu_pct)}%`}</strong></div><div class="metric-mini"><span>RAM</span><strong>${m.mem_pct == null ? "—" : `${number(m.mem_pct)}%`}</strong></div><div class="metric-mini"><span>Клиенты</span><strong>${number(m.online_clients)}</strong></div></div><div class="server-foot"><span>${esc(p.provider || "3x-ui")}</span><span>Обновлено: ${fmtDate(p.last_ok_at, true)}</span></div></article>`;
+        }).join("");
+        workspace.innerHTML = `${pageHeader("Сервера", "Состояние панелей и реальные доступные метрики. История строится только по сохранённым замерам.", `<button class="button secondary" data-action="sync-inbounds">Синхронизировать inbound</button><button class="button primary" data-action="create-panel">＋ Добавить сервер</button>`)}<div class="server-grid">${cards || '<div class="empty-state">Серверы не настроены</div>'}</div><div id="server-detail" class="section-gap"></div>`;
+        state.panels = panels;
+    }
+
+    async function openServer(panelId, period = "24h") {
+        state.selectedPanelId = panelId;
+        const p = (state.panels || []).find((item) => item.id === panelId);
+        if (!p) return;
+        const [metrics, history, inboundData] = await Promise.all([
+            request(`/api/admin/panels/${encodeURIComponent(panelId)}/metrics`).catch(() => ({})),
+            request(`/api/admin/panels/${encodeURIComponent(panelId)}/history?period=${encodeURIComponent(period)}`).catch(() => ({ samples: [] })),
+            request("/api/admin/panel-inbounds").catch(() => ({ inbounds: [] })),
+        ]);
+        const samples = history.samples || [];
+        const inbounds = (inboundData.inbounds || []).filter((item) => item.panel_id === panelId);
+        const inboundRows = inbounds.map((item) => `<tr><td><strong>${esc(item.remark || `Inbound #${item.external_inbound_id}`)}</strong><small>${esc(item.protocol || "—")}</small></td><td>${esc(item.port || "—")}</td><td>${badge(item.enabled ? "Включён" : "Отключён", item.enabled ? "success" : "warning")}</td><td>${badge(item.show_in_app ? "Показывается" : "Скрыт", item.show_in_app ? "success" : "neutral")}</td><td><div class="button-row"><button class="button small secondary" data-action="inbound-clients" data-id="${item.id}">Клиенты</button><button class="button small secondary" data-action="inbound-visibility" data-id="${item.id}" data-visible="${item.show_in_app ? "1" : "0"}">${item.show_in_app ? "Скрыть" : "Показать"}</button></div></td></tr>`).join("");
+        const chart = (label, key) => {
+            const points = samples.filter((s) => s[key] !== null && s[key] !== undefined).map((s) => Number(s[key]));
+            if (points.length < 2) return `<div class="chart-box"><h4>${label}</h4><div class="chart-empty">Недостаточно исторических данных</div></div>`;
+            const min = Math.min(...points), max = Math.max(...points), span = max - min || 1;
+            const coords = points.map((v, i) => `${(i / (points.length - 1)) * 100},${110 - ((v - min) / span) * 90}`).join(" ");
+            return `<div class="chart-box"><h4>${label}</h4><svg viewBox="0 0 100 120" preserveAspectRatio="none"><polyline points="${coords}" fill="none" stroke="#a78bfa" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><small class="muted">Мин. ${number(min)} · Макс. ${number(max)}</small></div>`;
+        };
+        const target = $("#server-detail");
+        target.innerHTML = `<div class="panel"><div class="panel-header"><div><h3>${esc(p.name || p.id)}</h3><small class="muted">${esc(p.base_url || "")}</small></div><div class="button-row"><button class="button small secondary" data-action="edit-panel" data-id="${esc(p.id)}">Настроить</button><button class="button small secondary" data-action="rotate-panel-secret" data-id="${esc(p.id)}">Сменить доступ</button><button class="button small secondary" data-action="toggle-panel-active" data-id="${esc(p.id)}" data-active="${p.is_active ? "1" : "0"}">${p.is_active ? "Отключить" : "Включить"}</button><button class="button small danger" data-action="delete-panel" data-id="${esc(p.id)}">Удалить</button><button class="button small ghost" data-action="close-server">Закрыть</button></div></div><div class="kv-grid"><div class="kv"><span>Состояние</span><strong>${badge(p.health_status || "—")}</strong></div><div class="kv"><span>Последняя проверка</span><strong>${fmtDate(p.last_ok_at, true)}</strong></div><div class="kv"><span>Провайдер</span><strong>${esc(p.provider || "—")}</strong></div></div><div class="notice mt-12">${esc(metrics.text || p.error_message || "Панель не вернула текстовую диагностику.")}</div><div class="subnav section-gap"><button data-history-period="1h" data-panel-id="${esc(p.id)}" class="${period === "1h" ? "active" : ""}">1 час</button><button data-history-period="24h" data-panel-id="${esc(p.id)}" class="${period === "24h" ? "active" : ""}">24 часа</button><button data-history-period="7d" data-panel-id="${esc(p.id)}" class="${period === "7d" ? "active" : ""}">7 дней</button><button data-action="sync-panel-inbounds" data-id="${esc(p.id)}">Синхронизировать inbound</button></div><div class="chart-grid section-gap">${chart("CPU %", "cpu_pct")}${chart("RAM %", "mem_pct")}${chart("Network down · raw netIO", "net_down_bps")}${chart("Network up · raw netIO", "net_up_bps")}${chart("Онлайн-клиенты", "online_clients")}</div><p class="muted mt-12">Для Network-полей показано исходное значение панели: единица измерения netIO пока не подтверждена. Исторические Disk/Uptime в текущей модели отсутствуют и не подменяются нулями.</p>${panel("Inbound этой панели", table(["Inbound", "Порт", "Состояние", "В приложении", "Действия"], inboundRows, "Inbound пока не синхронизированы"))}</div>`;
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
+    async function pageSettings() {
+        const [subscription, session, security] = await Promise.all([
+            request("/api/admin/subscription-settings").catch(() => ({})),
+            publicRequest("/api/web/session"),
+            publicRequest("/api/web/admin/passkeys").catch(() => null),
+        ]);
+        workspace.innerHTML = `${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}
+            <div class="grid two-col">
+                ${panel("Поддержка и описание подписки", `<form id="settings-form" class="form-grid"><label class="form-field full"><span class="field-label">Ссылка на поддержку</span><input class="field" name="support_url" value="${esc(subscription.support_url || "")}" placeholder="https://t.me/..."></label><label class="form-field full"><span class="field-label">Описание мульти-подписки</span><textarea class="textarea" name="description">${esc(subscription.description || "")}</textarea></label><div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}
+                ${panel("Интеграции", `<div class="data-list"><div class="data-row"><div><strong>Telegram Login · OpenID Connect</strong><small>Проверка состояния интеграции по текущей веб-сессии</small></div>${badge(session.telegram_login ? "Настроен" : "Не настроен", session.telegram_login ? "success" : "warning")}</div><div class="data-row"><div><strong>Время последней сессии</strong><small>Авторизация администратора</small></div><div class="data-row-value">${fmtDate(new Date(), true)}</div></div><div class="data-row"><div><strong>Многофакторная защита</strong><small>Обязательная проверка для веб-админки</small></div>${badge(session.mfa?.passed ? "Подтверждена" : "Не подтверждена", session.mfa?.passed ? "success" : "danger")}</div></div>`)}
+                ${panel("Безопасность администратора", `${security ? `<div class="data-list">${(security.passkeys || []).map((key) => `<div class="data-row"><div><strong>${esc(key.name || "Passkey")}</strong><small>Добавлен: ${fmtDate(key.created_at, true)}${key.last_used_at ? ` · Последнее использование: ${fmtDate(key.last_used_at, true)}` : ""}</small></div><button class="button small danger" data-action="delete-passkey" data-id="${Number(key.id)}">Удалить</button></div>`).join("") || '<div class="empty-state">Passkey пока не зарегистрированы</div>'}</div><div class="form-grid mt-16"><label class="form-field"><span class="field-label">Название нового Passkey</span><input class="field" id="passkey-name-settings" maxlength="120" value="Этот компьютер"></label><div class="form-field form-actions"><button class="button secondary" data-action="register-passkey-settings">Добавить Passkey</button></div></div><div class="notice mt-12">${security.totp_enabled ? "TOTP включён и остаётся резервным способом." : "TOTP не настроен. Можно добавить его как резервный способ."}</div>${!security.totp_enabled ? '<button class="button ghost mt-12" data-action="mfa-setup">Настроить резервный TOTP</button>' : ""}` : '<div class="notice warning">Управление Passkey пока недоступно: обнови backend до версии с поддержкой WebAuthn.</div>'}<p class="muted mt-12">Passkey подтверждаются браузером через WebAuthn. На сервере хранятся публичные данные ключа, а не биометрия или приватный ключ.</p><button class="button danger mt-12" data-action="logout">Завершить сессию</button>`)}
+                ${panel("Информация о веб-версии", `<div class="notice">Это отдельная desktop/web-версия. Существующий Telegram Mini App и его мобильные экраны не используются этой страницей.</div><p class="muted mt-12">Секреты Telegram, Bot Token и секреты панелей остаются на backend.</p>`)}
+            </div>`;
+    }
+
+    function showModal(title, body, actions = "") {
+        modalRoot.innerHTML = `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true"><div class="modal-header"><h3>${title}</h3><button class="close-button" data-action="close-modal" aria-label="Закрыть">×</button></div>${body}${actions ? `<div class="form-actions">${actions}</div>` : ""}</div></div>`;
+    }
+
+    async function handleAction(action, element) {
+        const id = Number(element.dataset.id || element.dataset.userId || 0);
+        const resourceId = element.dataset.id || element.dataset.userId || "";
+        if (action === "refresh") await renderRoute();
+        else if (action === "reload") await loadSession();
+        else if (action === "logout") {
+            try { await publicRequest("/api/web/logout", "POST", {}); } catch (_) { /* cookie may already be gone */ }
+            state.session = null; state.csrf = ""; await loadSession();
+        } else if (action === "users-search") await pageUsers($("#users-filter")?.value || "");
+        else if (action === "users-reset") await pageUsers("");
+        else if (action === "toggle-freeze") {
+            const frozen = element.dataset.frozen !== "1";
+            if (!confirm(frozen ? "Заморозить подписку и связанные подключения?" : "Разморозить подписку и связанные подключения?")) return;
+            const result = await request(`/api/admin/users/${id}/freeze`, { method: "POST", body: { frozen } });
+            toast(result.ok === false ? "Операция выполнена частично" : (frozen ? "Пользователь заморожен" : "Пользователь разморожен"));
+            await pageUserDetail(id);
+        } else if (action === "manual-extend") {
+            if (!confirm("Продлить подписку пользователя на один месяц? Повторное продление не должно выполняться без подтверждения.")) return;
+            await request(`/api/admin/users/${id}/manual-extend`, { method: "POST", body: { confirmed: true, months: 1 } });
+            toast("Подписка продлена на месяц"); await pageUserDetail(id);
+        } else if (action === "approve-application") {
+            const message = prompt("Дополнительное сообщение пользователю (необязательно):", "");
+            if (message === null) return;
+            await request(`/api/admin/applications/${id}/approve`, { method: "POST", body: { message } });
+            toast("Заявка одобрена"); await pageApplications();
+        } else if (action === "reject-application") {
+            const reason = prompt("Причина отклонения:", ""); if (reason === null) return;
+            await request(`/api/admin/applications/${id}/reject`, { method: "POST", body: { reason } });
+            toast("Заявка отклонена"); await pageApplications();
+        } else if (action === "confirm-payment") {
+            if (!confirm("Подтвердить поступление оплаты? Это изменит статус платёжной заявки.")) return;
+            await request(`/api/admin/payment-requests/${id}/confirm`, { method: "POST", body: {} });
+            toast("Оплата подтверждена"); await pagePayments();
+        } else if (action === "reject-payment") {
+            if (!confirm("Отклонить эту платёжную заявку? Пользователь получит уведомление.")) return;
+            await request(`/api/admin/payment-requests/${id}/reject`, { method: "POST", body: {} });
+            toast("Платёж отклонён"); await pagePayments();
+        } else if (action === "extend-payment") {
+            if (!confirm("Продлить связанные подписки на месяц?")) return;
+            await request(`/api/admin/payment-requests/${id}/extend`, { method: "POST", body: {} });
+            toast("Связанные подписки продлены"); await pagePayments();
+        } else if (action === "skip-payment") {
+            if (!confirm("Отметить заявку как пропущенную без продления?")) return;
+            await request(`/api/admin/payment-requests/${id}/skip`, { method: "POST", body: {} });
+            toast("Заявка пропущена"); await pagePayments();
+        } else if (action === "receipt") {
+            const response = await request(`/api/admin/payment-requests/${id}/receipt`, { raw: true });
+            const blob = await response.blob();
+            const url = URL.createObjectURL(blob);
+            const type = blob.type.startsWith("image/") ? "image" : "document";
+            showModal(`Чек · заявка #${id}`, type === "image" ? `<img src="${url}" alt="Чек" class="receipt-image">` : `<div class="notice">Вложение получено из Telegram. Откройте его в отдельной вкладке.</div><a class="button primary mt-12" href="${url}" target="_blank" rel="noopener">Открыть документ</a>`);
+            const observer = new MutationObserver(() => { if (!modalRoot.firstChild) { URL.revokeObjectURL(url); observer.disconnect(); } }); observer.observe(modalRoot, { childList: true });
+        } else if (action === "create-user") {
+            showModal("Добавить пользователя", `<form id="new-user-form" class="form-grid"><label class="form-field"><span class="field-label">Имя</span><input class="field" name="name" placeholder="Имя пользователя"></label><label class="form-field"><span class="field-label">Username Telegram</span><input class="field" name="username" placeholder="@username"></label><label class="form-field"><span class="field-label">Telegram ID (если известен)</span><input class="field" name="telegram_id" inputmode="numeric"></label><label class="form-field"><span class="field-label">Телефон (если username неизвестен)</span><input class="field" name="phone" type="tel" autocomplete="tel"></label><input type="hidden" name="role" value="user"><label class="form-field"><span class="field-label">Тип подписки</span><select class="select" name="subscription_type"><option value="personal">Личная</option><option value="family_admin">Администратор группы</option><option value="family_member">Участник группы</option></select></label><label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" name="price_amount" type="number" min="0" step="0.01"></label><label class="form-field"><span class="field-label">Дата окончания</span><input class="field" name="access_until" type="date"></label><label class="form-field"><span class="field-label">День оплаты</span><input class="field" name="billing_day" type="number" min="1" max="31"></label><label class="form-field"><span class="field-label">ID группы (для участника)</span><input class="field" name="group_id" type="number" min="1"></label><label class="form-field full"><span class="checkbox-row"><input type="checkbox" name="allow_placeholder" value="1"> Разрешить временную запись без username / телефона</span></label><div class="form-field full form-actions"><button class="button primary" type="submit">Создать пользователя</button></div></form>`);
+        } else if (action === "create-panel") {
+            showModal("Добавить сервер", `<form id="panel-create-form" class="form-grid"><label class="form-field"><span class="field-label">Название</span><input class="field" name="name" required placeholder="Lumica PL-1"></label><label class="form-field"><span class="field-label">Регион (2 буквы)</span><input class="field" name="region" required minlength="2" maxlength="2" placeholder="pl"></label><label class="form-field"><span class="field-label">Провайдер</span><select class="select" name="provider"><option value="3xui">3x-ui</option><option value="marzban">Marzban</option></select></label><label class="form-field"><span class="field-label">Адрес панели</span><input class="field" name="base_url" type="url" required placeholder="https://host:2053"></label><label class="form-field"><span class="field-label">Тип авторизации</span><select class="select" name="auth_type"><option value="login_password">Логин и пароль</option><option value="api_token">API token</option></select></label><label class="form-field"><span class="field-label">Логин</span><input class="field" name="username" autocomplete="off"></label><label class="form-field"><span class="field-label">Пароль</span><input class="field" name="password" type="password" autocomplete="new-password"></label><label class="form-field"><span class="field-label">API token (если выбран)</span><input class="field" name="token" type="password" autocomplete="off"></label><label class="form-field"><span class="field-label">Заголовок token</span><input class="field" name="token_header" value="Authorization"></label><label class="form-field"><span class="field-label">Префикс token</span><input class="field" name="token_prefix" value="Bearer"></label><div class="form-field full form-actions"><button class="button primary" type="submit">Проверить и добавить</button></div></form>`);
+        } else if (action === "edit-panel") {
+            const p = (state.panels || []).find((item) => item.id === resourceId);
+            if (!p) throw new Error("Сервер не найден");
+            showModal("Настройки сервера", `<form id="panel-edit-form" class="form-grid"><input type="hidden" name="panel_id" value="${esc(p.id)}"><label class="form-field"><span class="field-label">Название</span><input class="field" name="name" value="${esc(p.name || "")}" required></label><label class="form-field"><span class="field-label">Регион</span><input class="field" name="region" value="${esc(p.region || "")}" maxlength="16"></label><label class="form-field"><span class="field-label">Провайдер</span><select class="select" name="provider"><option value="3xui" ${p.provider === "3xui" ? "selected" : ""}>3x-ui</option><option value="marzban" ${p.provider === "marzban" ? "selected" : ""}>Marzban</option></select></label><label class="form-field"><span class="field-label">Адрес панели</span><input class="field" name="base_url" type="url" value="${esc(p.base_url || "")}" required></label><div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`);
+        } else if (action === "rotate-panel-secret") {
+            showModal("Изменить доступ к панели", `<form id="panel-secret-form" class="form-grid"><input type="hidden" name="panel_id" value="${esc(resourceId)}"><label class="form-field"><span class="field-label">Тип авторизации</span><select class="select" name="auth_type"><option value="login_password">Логин и пароль</option><option value="api_token">API token</option></select></label><label class="form-field"><span class="field-label">Логин</span><input class="field" name="username" autocomplete="off"></label><label class="form-field"><span class="field-label">Пароль</span><input class="field" name="password" type="password" autocomplete="new-password"></label><label class="form-field"><span class="field-label">API token</span><input class="field" name="token" type="password" autocomplete="off"></label><label class="form-field"><span class="field-label">Заголовок token</span><input class="field" name="token_header" value="Authorization"></label><label class="form-field"><span class="field-label">Префикс token</span><input class="field" name="token_prefix" value="Bearer"></label><div class="form-field full form-actions"><button class="button primary" type="submit">Заменить реквизиты</button></div></form>`);
+        } else if (action === "toggle-panel-active") {
+            const isActive = element.dataset.active !== "1";
+            if (!confirm(isActive ? "Включить эту панель?" : "Отключить эту панель? Она перестанет участвовать в распределении.")) return;
+            await request(`/api/admin/panels/${encodeURIComponent(resourceId)}/activate`, { method: "POST", body: { is_active: isActive } });
+            toast(isActive ? "Панель включена" : "Панель отключена"); await pageServers();
+        } else if (action === "delete-panel") {
+            if (!confirm("Удалить сервер и его конфигурацию? Это действие может повлиять на связанные inbound и подключения.")) return;
+            await request(`/api/admin/panels/${encodeURIComponent(resourceId)}/delete`, { method: "POST", body: {} });
+            toast("Сервер удалён"); state.selectedPanelId = null; await pageServers();
+        } else if (action === "sync-panel-inbounds") {
+            await request(`/api/admin/panels/${encodeURIComponent(resourceId)}/sync-inbounds`, { method: "POST", body: {} });
+            toast("Inbound синхронизированы"); await openServer(resourceId);
+        } else if (action === "inbound-visibility") {
+            const show = element.dataset.visible !== "1";
+            await request(`/api/admin/panel-inbounds/${id}/visibility`, { method: "POST", body: { show_in_app: show } });
+            toast(show ? "Inbound будет отображаться в приложении" : "Inbound скрыт в приложении");
+            await openServer(state.selectedPanelId);
+        } else if (action === "inbound-clients") {
+            const data = await request(`/api/admin/panel-inbounds/${id}/clients`);
+            const clients = data.clients || [];
+            const rows = clients.map((client) => `<tr><td>${esc(client.label || client.identifier || "—")}</td><td>${esc(client.protocol || "—")}</td><td class="mono">${esc(client.identifier || "—")}</td></tr>`).join("");
+            showModal(`Клиенты inbound #${id}`, table(["Клиент", "Протокол", "Идентификатор"], rows, "Клиентов не найдено"));
+        } else if (action === "sync-inbounds") {
+            if (!confirm("Запустить синхронизацию inbound со всеми активными панелями?")) return;
+            await request("/api/admin/sync-inbounds", { method: "POST", body: {} }); toast("Синхронизация запущена"); await pageServers();
+        } else if (action === "close-server") {
+            const detail = $("#server-detail"); if (detail) detail.innerHTML = "";
+            state.selectedPanelId = null;
+        } else if (action === "close-modal") modalRoot.innerHTML = "";
+        else if (action === "modal-backdrop") modalRoot.innerHTML = "";
+        else if (action === "load-bulk") {
+            const result = await request(`/api/admin/users/${id}/bulk`);
+            const target = $("#bulk-result");
+            const sources = (result.sources || []).map((source) => `<div class="data-row"><div><strong>${esc(source.server || source.server_id)}</strong><small>${esc(source.note || "")}</small></div>${badge(source.state || "—", source.state === "ok" ? "success" : "warning")}</div>`).join("");
+            const servers = (result.servers || []).map((server) => `<div class="data-row"><div><strong>${esc(server.name || server.host)}</strong><small>${esc(`${server.protocol || ""}://${server.host || ""}:${server.port || ""}`)}</small></div>${server.stale ? badge("Устарел", "warning") : badge("Актуален", "success")}</div>`).join("");
+            target.innerHTML = `<div class="notice">${result.active ? "Подписка активна" : "Подписка неактивна"}. ${number(result.count)} узлов · ${number(result.stale_count)} устарели.</div>${(result.warnings || []).map((w) => `<div class="notice warning mt-12">${esc(w)}</div>`).join("")}<span class="field-label mt-12">Основная ссылка</span><div class="copy-value"><code>${esc(result.url || "Не сформирована")}</code>${result.url ? `<button class="button small secondary" data-copy="${esc(result.url)}">Копировать</button>` : ""}</div><span class="field-label mt-12">Формат Xray</span><div class="copy-value"><code>${esc(result.xray_url || "Не сформирована")}</code>${result.xray_url ? `<button class="button small secondary" data-copy="${esc(result.xray_url)}">Копировать</button>` : ""}</div><div class="section-gap"><strong>Состояние источников</strong><div class="data-list">${sources || '<div class="empty-state">Источники не найдены</div>'}</div></div><div class="section-gap"><strong>Итоговые узлы</strong><div class="data-list">${servers || '<div class="empty-state">Нет активных узлов</div>'}</div></div><div class="button-row mt-12"><button class="button danger" data-action="bulk-rotate" data-user-id="${id}">Перевыпустить ссылку</button></div>`;
+        } else if (action === "bulk-probe") {
+            const result = await request(`/api/admin/users/${id}/bulk/probe`, { method: "POST", body: {} });
+            const target = $("#bulk-result");
+            target.innerHTML = `<div class="notice">Результат проверки источников:</div><div class="data-list">${(result.sources || []).map((item) => `<div class="data-row"><div><strong>${esc(item.server || item.server_id)}</strong><small>${esc(item.note || item.error || "")}</small></div>${badge(item.state || (item.ok ? "ok" : "error"), item.ok ? "success" : "warning")}</div>`).join("")}</div>`;
+        } else if (action === "bulk-rotate") {
+            if (!confirm("Перевыпустить ссылку мульти-подписки? Старая ссылка перестанет работать.")) return;
+            const result = await request(`/api/admin/users/${id}/bulk/rotate`, { method: "POST", body: {} });
+            const target = $("#bulk-result");
+            target.innerHTML = `<div class="notice warning">Ссылка перевыпущена. Предыдущая больше не работает.</div><div class="copy-value mt-12"><code>${esc(result.url)}</code><button class="button small secondary" data-copy="${esc(result.url)}">Копировать</button></div><div class="copy-value mt-12"><code>${esc(result.xray_url)}</code><button class="button small secondary" data-copy="${esc(result.xray_url)}">Копировать</button></div>`;
+        } else if (action === "save-server-order") {
+            await request(`/api/admin/clients/${id}`, { method: "PATCH", body: { server_order: state.currentServerOrder } });
+            toast("Порядок Primary / Fallback сохранён"); await pageUserDetail(id);
+        } else if (action === "reset-server-order") {
+            if (!confirm("Вернуть автоматический выбор серверов для пользователя?")) return;
+            await request(`/api/admin/clients/${id}`, { method: "PATCH", body: { server_order: null } });
+            toast("Включён автоматический выбор серверов"); await pageUserDetail(id);
+        } else if (action === "mfa-passkey") {
+            element.disabled = true;
+            try {
+                await authenticatePasskey();
+                await loadSession();
+            } catch (error) {
+                const target = element.parentElement.querySelector(".passkey-error");
+                if (target) target.textContent = error.message;
+                else toast(error.message, "error");
+            } finally { element.disabled = false; }
+        } else if (action === "register-passkey-auth" || action === "register-passkey-settings") {
+            element.disabled = true;
+            const name = action === "register-passkey-auth" ? $("#passkey-name-auth")?.value : $("#passkey-name-settings")?.value;
+            try {
+                await registerPasskey(name);
+                toast("Passkey зарегистрирован");
+                if (action === "register-passkey-auth") await loadSession();
+                else await pageSettings();
+            } catch (error) {
+                toast(error.message, "error");
+            } finally { element.disabled = false; }
+        } else if (action === "delete-passkey") {
+            if (!confirm("Удалить этот Passkey? Убедись, что у тебя останется другой способ MFA.")) return;
+            await publicRequest(`/api/web/admin/passkeys/${id}/delete`, "POST", {});
+            toast("Passkey удалён");
+            await pageSettings();
+        } else if (action === "mfa-setup") {
+            const data = await publicRequest("/api/web/mfa/setup", "POST", {});
+            renderMfaSetup(data);
+        } else if (action === "copy-secret") {
+            await navigator.clipboard.writeText($("#mfa-secret")?.textContent || ""); toast("Секрет скопирован");
+        }
+    }
+
+    document.addEventListener("click", async (event) => {
+        const routeButton = event.target.closest("[data-route]");
+        if (routeButton) {
+            state.route = routeButton.dataset.route;
+            state.userTab = "actions";
+            location.hash = `/${state.route}`;
+            await renderRoute();
+            return;
+        }
+        const userButton = event.target.closest("[data-open-user]");
+        if (userButton) {
+            state.route = `users/${userButton.dataset.openUser}`;
+            state.userTab = "actions";
+            location.hash = `/${state.route}`;
+            await renderRoute();
+            return;
+        }
+        const tab = event.target.closest("[data-user-tab]");
+        if (tab) { state.userTab = tab.dataset.userTab; await pageUserDetail(Number(state.route.split("/")[1])); return; }
+        const copy = event.target.closest("[data-copy]");
+        if (copy) { await navigator.clipboard.writeText(copy.dataset.copy); toast("Скопировано"); return; }
+        const orderUp = event.target.closest("[data-order-up]");
+        const orderDown = event.target.closest("[data-order-down]");
+        if (orderUp || orderDown) {
+            const index = Number((orderUp || orderDown).dataset[orderUp ? "orderUp" : "orderDown"]);
+            const next = index + (orderUp ? -1 : 1);
+            if (next >= 0 && next < state.currentServerOrder.length) {
+                [state.currentServerOrder[index], state.currentServerOrder[next]] = [state.currentServerOrder[next], state.currentServerOrder[index]];
+                const target = $("#server-order-list");
+                if (target) target.innerHTML = state.currentServerOrder.map((id, idx) => {
+                    const panelName = (state.panels || []).find((p) => p.id === id)?.name || id;
+                    return `<div class="data-row"><div><strong>${idx === 0 ? "Primary" : `Fallback ${idx}`}</strong><small>${esc(panelName)}</small></div><div class="button-row"><button class="button small secondary" data-order-up="${idx}" ${idx === 0 ? "disabled" : ""}>↑</button><button class="button small secondary" data-order-down="${idx}" ${idx === state.currentServerOrder.length - 1 ? "disabled" : ""}>↓</button></div></div>`;
+                }).join("");
+            }
+            return;
+        }
+        const server = event.target.closest("[data-open-server]");
+        if (server) { try { await openServer(server.dataset.openServer); } catch (error) { toast(error.message, "error"); } return; }
+        const historyPeriod = event.target.closest("[data-history-period]");
+        if (historyPeriod) { try { await openServer(historyPeriod.dataset.panelId, historyPeriod.dataset.historyPeriod); } catch (error) { toast(error.message, "error"); } return; }
+        const actionElement = event.target.closest("[data-action]");
+        if (actionElement) {
+            if (actionElement.dataset.action === "modal-backdrop" && event.target !== actionElement) return;
+            if (actionElement.dataset.action === "profile-menu") {
+                showModal("Учётная запись", `<p>Вход выполнен как <strong>${esc(state.session?.user?.name || "Администратор")}</strong>.</p><p class="muted">Сессия защищена MFA.</p>`, '<button class="button danger" data-action="logout">Выйти</button>');
+                return;
+            }
+            try { await handleAction(actionElement.dataset.action, actionElement); }
+            catch (error) { toast(error.message || "Операция не выполнена", "error"); }
+        }
+    });
+
+    document.addEventListener("submit", async (event) => {
+        const form = event.target;
+        event.preventDefault();
+        try {
+            if (form.id === "web-login-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                const data = await publicRequest("/api/web/login", "POST", values);
+                if (data.ok) await loadSession();
+            } else if (form.id === "mfa-form") {
+                const code = new FormData(form).get("code");
+                await publicRequest("/api/web/mfa/verify", "POST", { code });
+                toast("Многофакторная защита подтверждена"); await loadSession();
+            } else if (form.id === "user-identity-form") {
+                const id = Number(state.route.split("/")[1]);
+                const values = Object.fromEntries(new FormData(form).entries());
+                await request(`/api/admin/users/${id}/identity`, { method: "POST", body: values });
+                toast("Данные пользователя сохранены"); await pageUserDetail(id);
+            } else if (form.id === "user-subscription-form") {
+                const id = Number(state.route.split("/")[1]);
+                const values = Object.fromEntries(new FormData(form).entries());
+                if (values.billing_day === "") values.billing_day = null;
+                if (values.access_until === "") values.access_until = null;
+                await request(`/api/admin/users/${id}/subscription`, { method: "POST", body: values });
+                toast("Подписка обновлена"); state.userTab = "renew"; await pageUserDetail(id);
+            } else if (form.id === "new-user-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                values.allow_placeholder = values.allow_placeholder === "1";
+                if (values.access_until === "") delete values.access_until;
+                if (values.price_amount === "") delete values.price_amount;
+                if (values.billing_day === "") delete values.billing_day;
+                if (values.group_id === "") delete values.group_id;
+                await request("/api/admin/users", { method: "POST", body: values });
+                modalRoot.innerHTML = ""; toast("Пользователь создан"); state.userFilters = { status: "", type: "", online: false }; await pageUsers("");
+            } else if (form.id === "panel-create-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                await request("/api/admin/panels", { method: "POST", body: values });
+                modalRoot.innerHTML = ""; toast("Панель проверена и добавлена"); await pageServers();
+            } else if (form.id === "panel-edit-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                const panelId = values.panel_id; delete values.panel_id;
+                await request(`/api/admin/panels/${encodeURIComponent(panelId)}`, { method: "POST", body: values });
+                toast("Параметры панели сохранены"); await pageServers(); await openServer(panelId);
+            } else if (form.id === "panel-secret-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                const panelId = values.panel_id; delete values.panel_id;
+                if (!confirm("Заменить текущий секрет доступа? Старые реквизиты перестанут работать.")) return;
+                await request(`/api/admin/panels/${encodeURIComponent(panelId)}/rotate-secret`, { method: "POST", body: values });
+                toast("Секрет панели заменён"); await openServer(panelId);
+            } else if (form.id === "expenses-form") {
+                const amount = new FormData(form).get("amount");
+                await request("/api/admin/finance/expenses", { method: "POST", body: { amount } });
+                toast("Расходы сохранены"); await pageFinance();
+            } else if (form.id === "settings-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                await request("/api/admin/subscription-settings", { method: "POST", body: values });
+                toast("Настройки сохранены"); await pageSettings();
+            } else if (form.id === "broadcast-form") {
+                const fd = new FormData(form);
+                const selected = fd.getAll("user_ids").map(Number);
+                const result = await request("/api/admin/broadcasts", { method: "POST", body: { type: fd.get("type"), text: fd.get("text"), user_ids: selected } });
+                toast(`Рассылка завершена: ${result.sent ?? "отправлено"}`);
+                await pageBroadcasts();
+            }
+        } catch (error) {
+            const errorNode = $("#auth-error");
+            if (errorNode) errorNode.textContent = error.message;
+            else toast(error.message || "Не удалось сохранить", "error");
+        }
+    });
+
+
+    document.addEventListener("change", async (event) => {
+        if (event.target.id === "users-status-filter") state.userFilters.status = event.target.value;
+        else if (event.target.id === "users-type-filter") state.userFilters.type = event.target.value;
+        else if (event.target.id === "users-online-filter") state.userFilters.online = event.target.checked;
+        else return;
+        try { await pageUsers($("#users-filter")?.value || ""); }
+        catch (error) { toast(error.message, "error"); }
+    });
+
+    document.addEventListener("keydown", (event) => {
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+            event.preventDefault(); $("#global-search")?.focus();
+        }
+        if (event.key === "Escape") modalRoot.innerHTML = "";
+    });
+
+    $("#global-search")?.addEventListener("input", (event) => {
+        const value = event.target.value.trim();
+        if (!value) return;
+        if (state.route !== "users") {
+            state.route = "users"; location.hash = "/users";
+        }
+        window.clearTimeout(state.searchTimer);
+        state.searchTimer = window.setTimeout(() => pageUsers(value).catch((error) => toast(error.message, "error")), 300);
+    });
+
+    window.addEventListener("hashchange", async () => {
+        const route = location.hash.replace(/^#\/?/, "");
+        if (route && route !== state.route && state.session?.mfa?.passed) {
+            state.route = route;
+            await renderRoute();
+        }
+    });
+
+    loadSession();
+})();

@@ -58,6 +58,7 @@ from lumica.api.routes.online import register_online_routes
 from lumica.api.routes.support_admin import register_support_admin_routes
 from lumica.api.routes.support_miniapp import register_support_miniapp_routes
 from lumica.api.routes.support_web import register_support_web_routes
+from lumica.api.routes.admin_workspace import register_admin_workspace_routes
 from lumica.services.support.security import RateLimiter
 from lumica.services.panels import ensure_default_groups, sync_group_members_from_inbounds
 from lumica.services.settings import (
@@ -224,6 +225,7 @@ def create_app():
     register_group_routes(app, route_deps)
     register_device_routes(app, route_deps)
     register_online_routes(app, route_deps)
+    register_admin_workspace_routes(app, route_deps)
     support_limiter = RateLimiter()
     register_support_web_routes(app, support_limiter)
     register_support_admin_routes(app, support_limiter)

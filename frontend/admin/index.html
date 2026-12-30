@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark">
+    <title>Lumica — Admin</title>
+    <link rel="stylesheet" href="/static/admin/admin.css?v=desktop-1">
+    <script defer src="/static/admin/admin.js?v=desktop-1"></script>
+</head>
+<body>
+    <div id="auth-view" class="auth-view" hidden></div>
+    <div id="admin-app" class="admin-app" hidden>
+        <aside class="sidebar">
+            <a class="brand" href="/admin#/admin/overview" aria-label="Lumica Admin">
+                <span class="brand-mark">L</span>
+                <span class="brand-word">lumica<span>ADMIN</span></span>
+            </a>
+            <div class="sidebar-caption">РАБОЧЕЕ ПРОСТРАНСТВО</div>
+            <nav class="primary-nav" aria-label="Основная навигация">
+                <button class="nav-item" data-route="users"><span class="nav-icon">◉</span><span>Пользователи</span><span class="nav-count" id="nav-users-count"></span></button>
+                <button class="nav-item" data-route="admin/overview" data-nav-parent="admin"><span class="nav-icon">▦</span><span>Админ</span></button>
+                <div class="nav-subitems" aria-label="Разделы администратора">
+                    <button class="nav-item nav-subitem" data-route="admin/applications"><span class="nav-icon">▤</span><span>Заявки</span><span class="nav-count" id="nav-applications-count"></span></button>
+                    <button class="nav-item nav-subitem" data-route="admin/finance"><span class="nav-icon">↗</span><span>Финансы</span></button>
+                    <button class="nav-item nav-subitem" data-route="admin/notifications"><span class="nav-icon">◌</span><span>Уведомления</span></button>
+                </div>
+                <button class="nav-item" data-route="servers"><span class="nav-icon">⌘</span><span>Сервера</span></button>
+                <button class="nav-item" data-route="settings"><span class="nav-icon">⚙</span><span>Настройки</span></button>
+            </nav>
+            <div class="sidebar-bottom">
+                <div class="connection-card">
+                    <span class="connection-dot" id="connection-dot"></span>
+                    <div><strong id="connection-label">Проверяем соединение</strong><small id="connection-time">—</small></div>
+                </div>
+                <div class="support-link">Отдельная веб-версия · Lumica</div>
+            </div>
+        </aside>
+
+        <section class="main-column">
+            <header class="topbar">
+                <div class="topbar-title">
+                    <div class="eyebrow">LUMICA / ADMIN</div>
+                    <h1 id="page-title">Обзор</h1>
+                </div>
+                <div class="topbar-actions">
+                    <label class="global-search"><span>⌕</span><input id="global-search" type="search" placeholder="Поиск пользователей, ID…" autocomplete="off"><kbd>Ctrl K</kbd></label>
+                    <span class="last-update" id="last-update">Не обновлено</span>
+                    <button class="icon-button" type="button" data-action="refresh" title="Обновить" aria-label="Обновить">↻</button>
+                    <button class="profile-button" type="button" data-action="profile-menu"><span class="profile-avatar" id="profile-avatar">L</span><span class="profile-name" id="profile-name">Администратор</span><span>⌄</span></button>
+                </div>
+            </header>
+            <main id="workspace" class="workspace" tabindex="-1">
+                <div class="page-loading"><span class="spinner"></span>Загружаем рабочее пространство…</div>
+            </main>
+            <footer class="app-footer"><span>Lumica Admin</span><span>Состояние данных всегда сопровождается временем последнего обновления</span></footer>
+        </section>
+    </div>
+
+    <div id="toast-region" class="toast-region" aria-live="polite" aria-atomic="true"></div>
+    <div id="modal-root"></div>
+</body>
+</html>

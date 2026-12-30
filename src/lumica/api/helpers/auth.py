@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from datetime import timedelta
+
+from lumica.services.support import identity as web_identity, security as web_security
+
 from lumica.services.access import access_subscription
 from lumica.services.distribution.service import priority_view
 
@@ -174,6 +178,34 @@ def build_auth_helpers(deps):
         }
 
     def _auth_context(require_role: str | None = None):
+        # Desktop Admin Web uses its own HttpOnly `lumica_web` session. It is
+        # accepted only when the request explicitly opts into the web-admin
+        # channel and the administrator has completed MFA recently. Telegram
+        # Mini App requests keep using the original `session` cookie path.
+        if request.headers.get("X-Lumica-Web-Admin") == "1":
+            if require_role != "admin":
+                return None, (jsonify({"ok": False, "error": "Forbidden"}), 403)
+            web_token = request.cookies.get("lumica_web")
+            if not web_token:
+                return None, (jsonify({"ok": False, "error": "Unauthorized"}), 401)
+            with SessionLocal() as db:
+                web_session = web_identity.find_session(db, web_token)
+                if web_session is None or not web_session.user_id:
+                    return None, (jsonify({"ok": False, "error": "Session expired"}), 401)
+                user = db.query(User).filter(User.id == web_session.user_id).first()
+                if user is None or not web_identity.is_admin(user):
+                    return None, (jsonify({"ok": False, "error": "Forbidden"}), 403)
+                passed_at = web_identity.as_utc(web_session.mfa_at)
+                if not passed_at or utcnow() - passed_at > timedelta(hours=12):
+                    return None, (jsonify({"ok": False, "error": "Подтвердите вход", "mfa_required": True}), 403)
+                return {
+                    "user_id": user.id,
+                    "role": user.role,
+                    "telegram_id": user.telegram_id,
+                    "username": user.username,
+                    "name": user.name,
+                }, None
+
         raw_token = request.cookies.get(session_cookie_name)
         if not raw_token:
             return None, (jsonify({"ok": False, "error": "Unauthorized"}), 401)
@@ -215,6 +247,24 @@ def build_auth_helpers(deps):
             return None
         # У сайта поддержки своя cookie и своя CSRF-проверка (routes/support_web.py).
         if request.path.startswith("/api/web/"):
+            return None
+
+        if request.headers.get("X-Lumica-Web-Admin") == "1":
+            web_token = request.cookies.get("lumica_web")
+            request_csrf_token = request.headers.get("X-CSRF-Token", "")
+            if request.headers.get("X-Requested-With") != "lumica-support":
+                return jsonify({"ok": False, "error": "Запрос отклонён"}), 403
+            if not web_token:
+                return jsonify({"ok": False, "error": "Unauthorized"}), 401
+            if not request_csrf_token:
+                return jsonify({"ok": False, "error": "CSRF token missing"}), 403
+            with SessionLocal() as db:
+                web_session = web_identity.find_session(db, web_token)
+                if web_session is None or not web_session.user_id:
+                    return jsonify({"ok": False, "error": "Session expired"}), 401
+            expected_csrf = web_security.token_digest(web_token, "web-csrf")
+            if not hmac.compare_digest(request_csrf_token, expected_csrf):
+                return jsonify({"ok": False, "error": "Invalid CSRF token"}), 403
             return None
 
         raw_token = request.cookies.get(session_cookie_name)

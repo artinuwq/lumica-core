@@ -119,7 +119,7 @@ def register_support_web_routes(app, limiter: security.RateLimiter) -> None:
     def signed_in(db, user: User, method: str, extra: dict | None = None):
         token = identity.create_session(db, method=method, user_id=user.id)
         db.commit()
-        response = jsonify({"ok": True, "redirect": "/admin_panel" if identity.is_admin(user) else "/tickets",
+        response = jsonify({"ok": True, "redirect": "/admin" if identity.is_admin(user) else "/tickets",
                             **(extra or {})})
         set_cookie(response, COOKIE, token, int(identity.SESSION_TTL.total_seconds()))
         return response
@@ -237,7 +237,7 @@ def register_support_web_routes(app, limiter: security.RateLimiter) -> None:
             user = identity.resolve_telegram_user(
                 db, telegram_id, claims.get("name"), claims.get("preferred_username"))
             token = identity.create_session(db, method="telegram", user_id=user.id)
-            target = "/admin_panel" if identity.is_admin(user) else "/tickets"
+            target = "/admin" if identity.is_admin(user) else "/tickets"
             db.commit()
         response = redirect(target)
         set_cookie(response, COOKIE, token, int(identity.SESSION_TTL.total_seconds()))
