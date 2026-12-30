@@ -745,7 +745,7 @@
         overlay.hidden = false;
         overlay.classList.toggle("is-success", stage === "success");
         overlay.innerHTML = stage === "success"
-            ? `<div class="update-scene update-success"><div class="success-orbit"><span class="success-check">✓</span></div><div class="eyebrow">LUMICA · UPDATED</div><h2>Обновление завершено</h2><p>Сервер запущен. Возвращаем вас в админку…</p><button class="button primary update-return-button" data-action="return-admin">Вернуться в админку</button><div class="success-sparkles"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>`
+            ? `<div class="update-scene update-success"><div class="success-orbit"><span class="success-check">✓</span></div><div class="eyebrow">LUMICA · UPDATED</div><h2>Обновление завершено</h2><p>Сервер запущен. Возвращаем вас в админку…</p><div class="success-sparkles"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>`
             : `<div class="update-scene"><div class="update-emblem"><span class="update-ring"></span><span class="update-ring ring-two"></span><span class="update-core">L</span></div><div class="eyebrow">LUMICA · SYSTEM UPDATE</div><h2>Происходит обновление</h2><p id="update-wait-status">Применяем новую версию. Пожалуйста, подождите…</p><div class="update-progress"><i></i></div><small>Панель вернётся автоматически после перезапуска</small></div>`;
     }
     async function pageVersionSettings() {
@@ -786,7 +786,7 @@
                 if (current.local_sha && current.local_sha !== startSha && current.up_to_date) {
                     renderVersionWait("success");
                     state.updateWaiting = false;
-                    window.setTimeout(returnToAdmin, 1800);
+                    window.setTimeout(() => window.location.reload(), 1800);
                     return;
                 }
                 const waitStatus = $("#update-wait-status");
