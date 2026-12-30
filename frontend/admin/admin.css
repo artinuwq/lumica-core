@@ -332,3 +332,43 @@ svg.nav-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: curren
 .traffic .in, .traffic .out { stroke-linecap: round; vector-effect: non-scaling-stroke; }
 .traffic .out { stroke: #b6a4ff; }
 .traffic-legend .up { color: #b6a4ff; }
+
+/* Полировка: крупнее текст, спокойнее карточки, единые отступы */
+body { font-size: 14px; -webkit-font-smoothing: antialiased; }
+.topbar { min-height: 68px; padding: 12px 32px; }
+.topbar-title, .app-footer { display: none; }
+.topbar-actions { flex: 1; justify-content: flex-end; }
+.global-search { margin-right: auto; }
+.workspace { max-width: 1520px; padding: 28px 32px 40px; }
+.page-heading h2 { font-size: 26px; letter-spacing: -.02em; }
+.page-heading p { font-size: 14px; color: var(--muted); }
+.panel, .stat-card, .server-card { padding: 20px; border-radius: 14px; background: var(--surface); }
+.panel-header h3, .server-title h3 { font-size: 16px; }
+.panel-header p, .server-title p, .server-foot, .metric-mini span, .panel-link { font-size: 12px; }
+.metric-mini strong { font-size: 16px; }
+.stat-card { min-height: 120px; }
+.stat-card::after { display: none; }
+.stat-label, .stat-foot { font-size: 13px; color: var(--muted); }
+.stat-value { margin-top: 10px; font-size: 30px; font-variant-numeric: tabular-nums; }
+.stat-symbol { position: absolute; top: 16px; right: 16px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; font-size: 16px; background: var(--surface-3); color: var(--purple); }
+.stat-accent-green .stat-symbol { color: var(--green); }
+.stat-accent-amber .stat-symbol { color: var(--amber); }
+.nav-item { font-size: 14px; }
+.connection-card strong { font-size: 14px; }
+.connection-card small { font-size: 12px; color: var(--muted); }
+.button { min-height: 38px; padding: 0 14px; border-radius: 9px; font-size: 13px; transition: background .15s, border-color .15s; }
+.button.small { min-height: 32px; padding: 0 11px; font-size: 12px; }
+.button.primary { background: var(--lm-accent); box-shadow: none; }
+.field, .select, .textarea { min-height: 42px; font-size: 14px; }
+.field-label, .empty-state, .error-state { font-size: 13px; }
+table { font-size: 13px; }
+th { font-size: 12px; }
+th, td { padding-top: 13px; padding-bottom: 13px; }
+td small, .data-row small { font-size: 12px; }
+tbody tr:hover { background: var(--surface-2); }
+.badge { font-size: 12px; }
+.server-row { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.server-row:last-child { border-bottom: 0; }
+.attention { padding: 0; }
+.traffic-legend, .traffic-axis { padding-left: 0; padding-right: 0; font-size: 12px; }
+:focus-visible { outline: 2px solid var(--lm-link); outline-offset: 2px; }
