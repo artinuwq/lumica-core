@@ -60,14 +60,35 @@ class OnlineCache:
     def user_ids(self, session_factory) -> list[int]:
         return self.status(session_factory)[0]
 
-    def status(self, session_factory) -> tuple[list[int], dict[int, int]]:
+    def _refresh(self, session_factory) -> None:
+        """Опрашивает панели, если кэш устарел. Вызывать только под self._lock."""
+        if time.monotonic() >= self._until:
+            with session_factory() as db:
+                self._online, self._last = self._fetch(db)
+            self._until = time.monotonic() + CACHE_SECONDS
+
+    def _refresh_in_background(self, session_factory) -> None:
+        if time.monotonic() < self._until or not self._lock.acquire(blocking=False):
+            return  # кэш свежий или панели уже опрашиваются
+
+        def run() -> None:
+            try:
+                self._refresh(session_factory)
+            except Exception:  # noqa: BLE001
+                logger.exception("онлайн: фоновое обновление не удалось")
+            finally:
+                self._lock.release()
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def status(self, session_factory, wait_fresh: bool = True) -> tuple[list[int], dict[int, int]]:
         """(кто в сети, {пользователь: когда был в сети последний раз, мс})."""
-        with self._lock:
-            if time.monotonic() >= self._until:
-                with session_factory() as db:
-                    self._online, self._last = self._fetch(db)
-                self._until = time.monotonic() + CACHE_SECONDS
-            online, last = self._online, self._last
+        if wait_fresh:
+            with self._lock:
+                self._refresh(session_factory)
+        else:
+            self._refresh_in_background(session_factory)
+        online, last = self._online, self._last
         result: set[int] = set()
         seen: dict[int, int] = {}
         with session_factory() as db:

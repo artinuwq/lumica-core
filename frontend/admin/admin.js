@@ -328,7 +328,8 @@
     }
 
     async function renderRoute() {
-        if (state.busy) return;
+        // Клик во время загрузки не теряем: откроем раздел сразу после текущего.
+        if (state.busy) { state.pending = true; return; }
         state.busy = true;
         state.lastUpdated = new Date();
         $("#page-title").textContent = titleForRoute(state.route);
@@ -352,17 +353,18 @@
             errorBlock(error.message || "Не удалось загрузить данные");
         } finally {
             state.busy = false;
+            if (state.pending) { state.pending = false; renderRoute(); }
         }
     }
 
     async function pageOverview() {
         const [status, usersData, financeData, appsData, paymentsData, onlineData] = await Promise.all([
-            request("/api/admin/status"),
+            request("/api/admin/status?refresh=0"),
             request("/api/admin/users"),
             request("/api/admin/finance/summary").catch(() => ({ summary: null })),
             request("/api/admin/applications").catch(() => ({ applications: [] })),
             request("/api/admin/payment-requests?status=pending").catch(() => ({ data: [] })),
-            request("/api/admin/online").catch(() => ({})),
+            request("/api/admin/online?cached=1").catch(() => ({})),
         ]);
         const users = usersData.users || [];
         const apps = appsData.applications || [];
@@ -399,7 +401,7 @@
 
     async function pageUsers(query = "") {
         const [data, online] = await Promise.all([
-            request("/api/admin/users"), request("/api/admin/online").catch(() => ({})),
+            request("/api/admin/users"), request("/api/admin/online?cached=1").catch(() => ({})),
         ]);
         const users = data.users || [];
         const onlineSet = new Set(online.user_ids || []);
@@ -546,7 +548,7 @@
     }
 
     async function pageServers() {
-        const [data, status] = await Promise.all([request("/api/admin/panels"), request("/api/admin/status")]);
+        const [data, status] = await Promise.all([request("/api/admin/panels"), request("/api/admin/status?refresh=0")]);
         const panels = data.panels || [];
         const statusById = new Map((status.panels || []).map((p) => [p.id, p]));
         const cards = panels.map((p) => {

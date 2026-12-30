@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from flask import request
+
 def register_status_routes(app, deps):
     # Transitional dependency injection while handlers are being migrated out
     # of shared app helper closures.
@@ -62,7 +64,8 @@ def register_status_routes(app, deps):
             vless_visible = _protocol_visible_in_app(db, "vless")
             http_visible = _protocol_visible_in_app(db, "http")
             mixed_visible = _protocol_visible_in_app(db, "mixed")
-            panels_payload, panel_summary = _panels_status_payload(db, refresh=True)
+            # ?refresh=0 - отдать то, что сохранил фоновый мониторинг, без опроса панелей.
+            panels_payload, panel_summary = _panels_status_payload(db, refresh=request.args.get("refresh") != "0")
             db.commit()
 
         vless_status = _service_status(vless_inbound)
