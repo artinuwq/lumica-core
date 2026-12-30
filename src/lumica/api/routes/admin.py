@@ -1879,6 +1879,16 @@ def register_admin_routes(app, deps):
             )
             payload = []
             for inbound, panel in rows:
+                protocol = str(inbound.protocol or "").strip().lower()
+                stream = inbound.stream_settings if isinstance(inbound.stream_settings, dict) else {}
+                network = str(stream.get("network") or "").strip().lower()
+                security = str(stream.get("security") or "").strip().lower()
+                if not security:
+                    security = "reality" if stream.get("realitySettings") else "tls" if stream.get("tlsSettings") else ""
+                if protocol in {"socks", "socks5", "http", "mixed"}:
+                    connection_info = "SOCKS5" if protocol in {"socks", "socks5"} else protocol.upper()
+                else:
+                    connection_info = " · ".join(part.upper() for part in (protocol, network, security) if part)
                 payload.append(
                     {
                         "id": inbound.id,
@@ -1891,6 +1901,7 @@ def register_admin_routes(app, deps):
                         "port": inbound.port,
                         "remark": inbound.remark,
                         "display_name": inbound.display_name,
+                        "connection_info": connection_info,
                         "listen": inbound.listen,
                         "enabled": bool(inbound.enabled),
                         "show_in_app": bool(inbound.show_in_app),
