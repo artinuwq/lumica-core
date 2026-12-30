@@ -13,6 +13,7 @@
         userFilters: { status: "", type: "", online: false },
         lastUpdated: null,
         busy: false,
+        initialAnimationDone: false,
         settingsTab: "general",
         updateWaiting: false,
     };
@@ -322,41 +323,17 @@
         }));
         rows.forEach(({ id, cpu, ram }) => {
             const target = Array.from(document.querySelectorAll("[data-server-load]")).find((item) => item.dataset.serverLoad === String(id));
-            if (target) target.textContent = `CPU ${cpu == null ? "—" : `${number(cpu)}%`} · RAM ${ram == null ? "—" : `${number(ram)}%`}`;
-        });
-    }
-    async function loadServerLoadHistory(period = state.serverLoadPeriod || "24h") {
-        state.serverLoadPeriod = period;
-        const box = $("#server-load-history");
-        if (!box) return;
-        $$('[data-load-period]').forEach((button) => button.classList.toggle("active", button.dataset.loadPeriod === period));
-        try {
-            const entries = await Promise.all((state.panels || []).map(async (panel) => {
-                const data = await request(`/api/admin/panels/${encodeURIComponent(panel.id)}/history?period=${encodeURIComponent(period)}`).catch(() => ({ samples: [] }));
-                return { panel, samples: data.samples || [] };
-            }));
-            if (!box.isConnected || state.serverLoadPeriod !== period) return;
-            const usable = entries.filter(({ samples }) => samples.some((sample) => sample.ok));
-            if (!usable.length) {
-                box.innerHTML = '<div class="empty-state">Исторических замеров пока нет. Они появятся после работы сборщика метрик.</div>';
-                return;
+            if (!target) return;
+            for (const [key, value] of [["cpu", cpu], ["ram", ram]]) {
+                const meter = target.querySelector(`[data-metric="${key}"]`);
+                const numberValue = Number(value);
+                const valid = value != null && Number.isFinite(numberValue);
+                const percent = valid ? Math.max(0, Math.min(100, numberValue)) : 0;
+                meter.querySelector(".load-meter-track i").style.width = `${percent}%`;
+                meter.querySelector(".load-meter-track i").classList.toggle("is-high", percent >= 85);
+                meter.querySelector("strong").textContent = valid ? `${number(numberValue)}%` : "—";
             }
-            const metric = (samples, key) => samples.filter((sample) => sample.ok && sample[key] != null).map((sample) => Number(sample[key]));
-            const chart = (values, color) => {
-                if (!values.length) return '<span class="muted">Нет замеров</span>';
-                const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
-                const points = values.map((value, index) => `${values.length < 2 ? 50 : index * 100 / (values.length - 1)},${35 - (value - min) / span * 28}`).join(" ");
-                return `<svg class="load-sparkline" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
-            };
-            box.innerHTML = usable.map(({ panel, samples }) => {
-                const cpu = metric(samples, "cpu_pct"), ram = metric(samples, "mem_pct");
-                const latest = [...samples].reverse().find((sample) => sample.ok);
-                const avg = (values) => values.length ? `${number(values.reduce((sum, value) => sum + value, 0) / values.length)}%` : "—";
-                return `<article class="load-history-row"><div class="load-history-name"><strong>${esc(panel.name || panel.id)}</strong><small>${samples.filter((sample) => sample.ok).length} замеров · актуально ${fmtDate(latest?.sampled_at, true)}</small></div><div class="load-history-metric"><span>CPU · ср. ${avg(cpu)}</span>${chart(cpu, "#9b8cff")}</div><div class="load-history-metric"><span>RAM · ср. ${avg(ram)}</span>${chart(ram, "#61c7b4")}</div><button class="button small ghost" data-open-server="${esc(panel.id)}">Подробнее</button></article>`;
-            }).join("");
-        } catch (error) {
-            box.innerHTML = `<div class="empty-state">${esc(error.message)}</div>`;
-        }
+        });
     }
     function trafficChart(points, period) {
         const values = points.flatMap((p) => [p.up, p.down]).filter((v) => v !== null);
@@ -457,6 +434,11 @@
             else if (state.route === "settings") await pageSettings();
             else if (state.route === "settings/security") await pageSecurity();
             else { state.route = "admin/overview"; await pageOverview(); }
+            if (!state.initialAnimationDone) {
+                workspace.classList.add("workspace-arrive");
+                window.setTimeout(() => workspace.classList.remove("workspace-arrive"), 520);
+                state.initialAnimationDone = true;
+            }
             $("#last-update").textContent = `Обновлено ${new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(state.lastUpdated)}`;
             activeNav();
         } catch (error) {
@@ -488,7 +470,7 @@
         if ($("#nav-payments-count")) $("#nav-payments-count").textContent = pendingPayments.length || "";
         const tone = panelTone;
         const healthy = panels.filter((p) => tone(p) === "success").length;
-        const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}<span class="server-load-inline" data-server-load="${esc(p.id)}">CPU — · RAM —</span></div>`).join("");
+        const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><div class="server-row-title"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}</div><span class="server-load-stack" data-server-load="${esc(p.id)}"><span class="load-meter" data-metric="cpu"><b>CPU</b><span class="load-meter-track"><i></i></span><strong>—</strong></span><span class="load-meter" data-metric="ram"><b>RAM</b><span class="load-meter-track"><i></i></span><strong>—</strong></span></span></div>`).join("");
         const notices = ["Высокая нагрузка на сервер", "Подписка пользователя продлена", "Сервер восстановлен"].map((t) => `<div class="data-row"><strong>${t}</strong><small>—</small></div>`).join("");
         workspace.innerHTML = `
             ${pageHeader("Главная панель", "Общая информация о вашей инфраструктуре", '<button class="button secondary" data-action="refresh">↻ Обновить</button>')}
@@ -501,14 +483,12 @@
             <div class="grid dash-grid section-gap">
                 ${panel("График трафика", '<div id="traffic-box"><div class="empty-state">Загрузка…</div></div>', '<div class="button-row">' + [["1h", "1ч"], ["24h", "24ч"], ["7d", "7д"]].map(([v, t]) => `<button class="button small secondary" data-period="${v}">${t}</button>`).join("") + "</div>")}
                 ${panel("Состояние серверов", `<div class="data-list">${serverRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все →</button>')}
-                ${panel("История нагрузки", `<div class="load-periods"><button class="button small secondary" data-load-period="1h">1 час</button><button class="button small secondary" data-load-period="24h">24 часа</button><button class="button small secondary" data-load-period="7d">7 дней</button></div><div id="server-load-history" class="load-history-list"><div class="empty-state">Загружаем историю…</div></div>`)}
                 ${panel("Требуют внимания", `<div class="attention"><button type="button" data-route="admin/payments"><strong>${pendingPayments.length}</strong><span>платежей на проверке</span></button><button type="button" data-route="admin/applications"><strong>${pendingApps.length}</strong><span>новых заявок</span></button></div>`)}
                 ${soon(panel("Уведомления", `<div class="data-list">${notices}</div>`))}
             </div>`;
         state.panels = panels;
         loadTraffic();
         loadServerLoadSummary();
-        loadServerLoadHistory();
         updateHealth();
     }
 
@@ -740,11 +720,16 @@
         showModal("Настройка 2FA", `<div class="totp-setup"><div class="notice">Добавьте этот ключ в приложение-аутентификатор. После этого введите текущий код для подтверждения.</div><label class="field-label mt-16">Секрет для ручного ввода</label><div class="copy-value"><code id="mfa-secret">${esc(data.secret)}</code><button class="button small secondary" data-action="copy-secret">Копировать</button></div><label class="field-label mt-16">URI для приложения</label><code class="mono uri-code">${esc(data.uri)}</code><form id="security-totp-form" class="auth-form"><label class="form-field"><span class="field-label">Код из приложения</span><input class="field mono" name="code" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="8" required placeholder="000000"></label><button class="button primary" type="submit">Подтвердить и включить 2FA</button><p class="auth-error" id="security-totp-error"></p></form></div>`);
     }
 
-    function renderVersionWait(message = "Происходит обновление. Подождите, сервер перезапускается…") {
+    function renderVersionWait(stage = "working") {
         state.updateWaiting = true;
-        workspace.innerHTML = `${pageHeader("Обновление Lumica", "Оставьте эту страницу открытой. Админка вернётся автоматически после запуска сервера.")}<section class="panel update-wait"><span class="spinner"></span><h3>Происходит обновление</h3><p>${esc(message)}</p><small id="update-wait-status">Ожидаем перезапуск сервера…</small></section>`;
+        const overlay = $("#update-overlay");
+        if (!overlay) return;
+        overlay.hidden = false;
+        overlay.classList.toggle("is-success", stage === "success");
+        overlay.innerHTML = stage === "success"
+            ? `<div class="update-scene update-success"><div class="success-orbit"><span class="success-check">✓</span></div><div class="eyebrow">LUMICA · UPDATED</div><h2>Обновление завершено</h2><p>Сервер запущен. Возвращаем вас в админку…</p><div class="success-sparkles"><i></i><i></i><i></i><i></i><i></i><i></i></div></div>`
+            : `<div class="update-scene"><div class="update-emblem"><span class="update-ring"></span><span class="update-ring ring-two"></span><span class="update-core">L</span></div><div class="eyebrow">LUMICA · SYSTEM UPDATE</div><h2>Происходит обновление</h2><p id="update-wait-status">Применяем новую версию. Пожалуйста, подождите…</p><div class="update-progress"><i></i></div><small>Панель вернётся автоматически после перезапуска</small></div>`;
     }
-
     async function pageVersionSettings() {
         if (state.updateWaiting) {
             renderVersionWait();
@@ -772,9 +757,18 @@
             try {
                 const response = await request("/api/update/status");
                 const current = response.data || {};
-                if (current.local_sha && current.local_sha !== startSha && current.up_to_date) {
+                const finishedAt = Date.parse(current.last_result?.finished_at || "");
+                if (current.last_result?.success === false && finishedAt >= state.updateStartedAt) {
                     state.updateWaiting = false;
-                    location.assign("/admin#/admin/overview");
+                    $("#update-overlay").hidden = true;
+                    await pageVersionSettings();
+                    toast(current.last_result.message || "Обновление не завершилось", "error");
+                    return;
+                }
+                if (current.local_sha && current.local_sha !== startSha && current.up_to_date) {
+                    renderVersionWait("success");
+                    state.updateWaiting = false;
+                    window.setTimeout(() => location.assign("/admin#/admin/overview"), 1800);
                     return;
                 }
                 const waitStatus = $("#update-wait-status");
@@ -795,28 +789,40 @@
             await pageVersionSettings();
             return;
         }
-        if (!confirm(`Обновить Lumica до версии ${data.remote_version || data.remote_sha.slice(0, 8)}? Сервер перезапустится автоматически.`)) return;
-        renderVersionWait();
+        state.pendingUpdateSha = data.local_sha;
+        showModal(
+            "Подтвердите обновление",
+            `<div class="update-confirm"><span class="update-confirm-icon">↻</span><p>Установить обновление Lumica?</p><div class="update-version-pair"><div><small>Текущая версия</small><strong>${esc(data.local_version || "Неизвестно")}</strong></div><span>→</span><div><small>Новая версия</small><strong>${esc(data.remote_version || data.remote_sha.slice(0, 8))}</strong></div></div><div class="notice mt-12">Сервер перезапустится автоматически. Обычно это занимает меньше минуты.</div></div>`,
+            '<button class="button secondary" data-action="close-modal">Отмена</button><button class="button primary" data-action="confirm-update">Обновить Lumica</button>',
+        );
+    }
+
+    async function performVersionUpdate() {
+        const startSha = state.pendingUpdateSha;
+        state.pendingUpdateSha = null;
+        state.updateStartedAt = Date.now();
+        modalRoot.innerHTML = "";
+        renderVersionWait("working");
         try {
             const result = await request("/api/update", { method: "POST", body: {} });
             if (!result.data?.started && !result.data?.success) {
                 state.updateWaiting = false;
+                $("#update-overlay").hidden = true;
                 toast(result.data?.message || "Не удалось запустить обновление", "error");
                 await pageVersionSettings();
                 return;
             }
         } catch (error) {
-            // A synchronous update may restart the web process before the response reaches this browser.
             if (error.message && !/fetch|network|failed|load/i.test(error.message)) {
                 state.updateWaiting = false;
+                $("#update-overlay").hidden = true;
                 await pageVersionSettings();
                 toast(error.message, "error");
                 return;
             }
         }
-        waitForUpdate(data.local_sha);
+        waitForUpdate(startSha);
     }
-
     function showModal(title, body, actions = "") {
         modalRoot.innerHTML = `<div class="modal-backdrop" data-action="modal-backdrop"><div class="modal" role="dialog" aria-modal="true"><div class="modal-header"><h3>${title}</h3><button class="close-button" data-action="close-modal" aria-label="Закрыть">×</button></div>${body}${actions ? `<div class="form-actions">${actions}</div>` : ""}</div></div>`;
     }
@@ -838,6 +844,7 @@
         else if (action === "security-totp-setup") await startSecurityTotpSetup();
         else if (action === "check-version") await pageVersionSettings();
         else if (action === "start-update") await startVersionUpdate();
+        else if (action === "confirm-update") await performVersionUpdate();
         else if (action === "reload") await loadSession();
         else if (action === "logout") {
             try { await publicRequest("/api/web/logout", "POST", {}); } catch (_) { /* cookie may already be gone */ }
@@ -1039,8 +1046,6 @@
         }
         const server = event.target.closest("[data-open-server]");
         if (server) { try { await openServer(server.dataset.openServer); } catch (error) { toast(error.message, "error"); } return; }
-        const loadPeriod = event.target.closest("[data-load-period]");
-        if (loadPeriod) { await loadServerLoadHistory(loadPeriod.dataset.loadPeriod); return; }
         const historyPeriod = event.target.closest("[data-history-period]");
         if (historyPeriod) { try { await openServer(historyPeriod.dataset.panelId, historyPeriod.dataset.historyPeriod); } catch (error) { toast(error.message, "error"); } return; }
         const actionElement = event.target.closest("[data-action]");
