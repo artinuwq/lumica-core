@@ -1,0 +1,18 @@
+/* Единая палитра Lumica (Blue). Цвета меняются только здесь. */
+:root {
+    --lm-bg: #07101f;
+    --lm-surface: #0f1b30;
+    --lm-surface-2: #14233d;
+    --lm-surface-3: #1b2d4c;
+    --lm-line: #233455;
+    --lm-accent: #2563d9;
+    --lm-on-accent: #ffffff;
+    --lm-link: #7fc4ff;
+    --lm-text: #edf4ff;
+    --lm-muted: #9aaac6;
+    --lm-success: #57d6a0;
+    --lm-warning: #f2bf70;
+    --lm-danger: #ff7b8b;
+    --lm-radius: 12px;
+    --lm-font: Inter, "Segoe UI", system-ui, sans-serif;
+}
