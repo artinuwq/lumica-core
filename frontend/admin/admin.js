@@ -222,6 +222,8 @@
             appView.hidden = false;
             $("#profile-name").textContent = data.user.name || "Администратор";
             $("#profile-avatar").textContent = (data.user.name || "L").trim().charAt(0).toUpperCase();
+            $("#menu-profile-name").textContent = data.user.name || "Администратор";
+            $("#menu-profile-avatar").textContent = (data.user.name || "L").trim().charAt(0).toUpperCase();
             updateHealth();
             const hash = location.hash.replace(/^#\/?/, "");
             if (hash) state.route = hash;
@@ -427,7 +429,7 @@
 
     function titleForRoute(route) {
         const titles = {
-            users: "Пользователи", "admin/overview": "Главная", "admin/applications": "Заявки",
+            users: "Пользователи", "admin/overview": "Главная", "settings/security": "Безопасность", "admin/applications": "Заявки",
             "admin/payments": "Платежи", "admin/finance": "Финансы", "admin/notifications": "Центр событий",
             "admin/broadcasts": "Рассылки", servers: "Сервера", settings: "Настройки",
         };
@@ -453,6 +455,7 @@
             else if (state.route === "admin/broadcasts") await pageBroadcasts();
             else if (state.route === "servers") await pageServers();
             else if (state.route === "settings") await pageSettings();
+            else if (state.route === "settings/security") await pageSecurity();
             else { state.route = "admin/overview"; await pageOverview(); }
             $("#last-update").textContent = `Обновлено ${new Intl.DateTimeFormat("ru-RU", { hour: "2-digit", minute: "2-digit" }).format(state.lastUpdated)}`;
             activeNav();
@@ -713,17 +716,28 @@
             await pageVersionSettings();
             return;
         }
-        const [subscription, session, security] = await Promise.all([
+        const [subscription, session] = await Promise.all([
             request("/api/admin/subscription-settings").catch(() => ({})),
             publicRequest("/api/web/session"),
-            publicRequest("/api/web/admin/passkeys").catch(() => null),
         ]);
         workspace.innerHTML = `${settingsTabs("general")}${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}<div class="grid two-col">
                 ${panel("Поддержка и описание подписки", `<form id="settings-form" class="form-grid"><label class="form-field full"><span class="field-label">Ссылка на поддержку</span><input class="field" name="support_url" value="${esc(subscription.support_url || "")}" placeholder="https://t.me/..."></label><label class="form-field full"><span class="field-label">Описание мульти-подписки</span><textarea class="textarea" name="description">${esc(subscription.description || "")}</textarea></label><div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}
                 ${panel("Интеграции", `<div class="data-list"><div class="data-row"><div><strong>Telegram Login · OpenID Connect</strong><small>Проверка состояния интеграции по текущей веб-сессии</small></div>${badge(session.telegram_login ? "Настроен" : "Не настроен", session.telegram_login ? "success" : "warning")}</div><div class="data-row"><div><strong>Время последней сессии</strong><small>Авторизация администратора</small></div><div class="data-row-value">${fmtDate(new Date(), true)}</div></div><div class="data-row"><div><strong>Многофакторная защита</strong><small>Обязательная проверка для веб-админки</small></div>${badge(session.mfa?.passed ? "Подтверждена" : "Не подтверждена", session.mfa?.passed ? "success" : "danger")}</div></div>`)}
-                ${panel("Безопасность администратора", `${security ? `<div class="data-list">${(security.passkeys || []).map((key) => `<div class="data-row"><div><strong>${esc(key.name || "Passkey")}</strong><small>Добавлен: ${fmtDate(key.created_at, true)}${key.last_used_at ? ` · Последнее использование: ${fmtDate(key.last_used_at, true)}` : ""}</small></div><button class="button small danger" data-action="delete-passkey" data-id="${Number(key.id)}">Удалить</button></div>`).join("") || '<div class="empty-state">Passkey пока не зарегистрированы</div>'}</div><div class="form-grid mt-16"><label class="form-field"><span class="field-label">Название нового Passkey</span><input class="field" id="passkey-name-settings" maxlength="120" value="Этот компьютер"></label><div class="form-field form-actions"><button class="button secondary" data-action="register-passkey-settings">Добавить Passkey</button></div></div><div class="notice mt-12">${security.totp_enabled ? "TOTP включён и остаётся резервным способом." : "TOTP не настроен. Можно добавить его как резервный способ."}</div>${!security.totp_enabled ? '<button class="button ghost mt-12" data-action="mfa-setup">Настроить резервный TOTP</button>' : ""}` : '<div class="notice warning">Управление Passkey пока недоступно: обнови backend до версии с поддержкой WebAuthn.</div>'}<p class="muted mt-12">Passkey подтверждаются браузером через WebAuthn. На сервере хранятся публичные данные ключа, а не биометрия или приватный ключ.</p><button class="button danger mt-12" data-action="logout">Завершить сессию</button>`)}
                 ${panel("Информация о веб-версии", `<div class="notice">Это отдельная desktop/web-версия. Существующий Telegram Mini App и его мобильные экраны не используются этой страницей.</div><p class="muted mt-12">Секреты Telegram, Bot Token и секреты панелей остаются на backend.</p>`)}
             </div>`;
+    }
+
+    async function pageSecurity() {
+        const security = await publicRequest("/api/web/admin/passkeys");
+        const passkeys = security.passkeys || [];
+        const name = state.session?.user?.name || "Администратор";
+        const keyRows = passkeys.map((key) => `<article class="security-key"><div class="security-key-icon">⌘</div><div class="security-key-info"><strong>${esc(key.name || "Passkey")}</strong><small>Добавлен ${fmtDate(key.created_at, true)}${key.last_used_at ? ` · использован ${fmtDate(key.last_used_at, true)}` : ""}</small><small>${key.backed_up ? "Синхронизируется между устройствами" : "Сохранён на устройстве"}${key.device_type ? ` · ${esc(key.device_type)}` : ""}</small></div><button class="button small danger" data-action="delete-passkey" data-id="${Number(key.id)}">Удалить</button></article>`).join("");
+        workspace.innerHTML = `${pageHeader("Безопасность", "Защитите вход в админку ключами доступа и кодом из приложения.", '<button class="button ghost" data-action="security-back">← Настройки</button>')}<div class="security-intro"><div class="security-intro-mark">✦</div><div><strong>${esc(name)}</strong><p>Параметры входа и многофакторной проверки для вашей учётной записи.</p></div><span class="security-status ${security.totp_enabled || passkeys.length ? "is-protected" : ""}"><i></i>${security.totp_enabled || passkeys.length ? "Защита включена" : "Нужно настроить"}</span></div><div class="grid two-col security-grid">${panel("Ключи доступа · Passkey", `<p class="security-description">Входите с помощью Windows Hello, Touch ID, Face ID или аппаратного ключа. Секретный ключ остаётся у вас.</p><div class="security-key-list">${keyRows || '<div class="security-empty"><span>⌘</span><strong>Passkey ещё нет</strong><small>Добавьте ключ, чтобы входить без пароля и кодов.</small></div>'}</div><div class="security-add"><label class="form-field"><span class="field-label">Название ключа</span><input class="field" id="security-passkey-name" maxlength="120" value="Этот компьютер" placeholder="Например, ноутбук"></label><button class="button primary" data-action="register-security-passkey">＋ Добавить Passkey</button></div>`) }${panel("Приложение-аутентификатор · 2FA", `<div class="security-factor-head"><div class="security-factor-icon">◉</div><div><strong>Одноразовые коды</strong><small>Google Authenticator, 1Password, Aegis и другие приложения</small></div>${badge(security.totp_enabled ? "Включено" : "Не настроено", security.totp_enabled ? "success" : "warning")}</div><p class="security-description">При входе потребуется шестизначный код из приложения. Это дополнительный способ проверки и резерв для Passkey.</p>${security.totp_enabled ? '<div class="notice">2FA по коду включена для этой учётной записи.</div>' : '<button class="button primary" data-action="security-totp-setup">Настроить 2FA</button>'}<div class="security-note"><span>ⓘ</span><span>Перед удалением последнего ключа добавьте другой способ входа. Защита не даст случайно заблокировать доступ.</span></div>`)}</div>`;
+    }
+
+    async function startSecurityTotpSetup() {
+        const data = await publicRequest("/api/web/mfa/setup", "POST", {});
+        showModal("Настройка 2FA", `<div class="totp-setup"><div class="notice">Добавьте этот ключ в приложение-аутентификатор. После этого введите текущий код для подтверждения.</div><label class="field-label mt-16">Секрет для ручного ввода</label><div class="copy-value"><code id="mfa-secret">${esc(data.secret)}</code><button class="button small secondary" data-action="copy-secret">Копировать</button></div><label class="field-label mt-16">URI для приложения</label><code class="mono uri-code">${esc(data.uri)}</code><form id="security-totp-form" class="auth-form"><label class="form-field"><span class="field-label">Код из приложения</span><input class="field mono" name="code" inputmode="numeric" autocomplete="one-time-code" minlength="6" maxlength="8" required placeholder="000000"></label><button class="button primary" type="submit">Подтвердить и включить 2FA</button><p class="auth-error" id="security-totp-error"></p></form></div>`);
     }
 
     function renderVersionWait(message = "Происходит обновление. Подождите, сервер перезапускается…") {
@@ -811,6 +825,17 @@
         const id = Number(element.dataset.id || element.dataset.userId || 0);
         const resourceId = element.dataset.id || element.dataset.userId || "";
         if (action === "refresh") await renderRoute();
+        else if (action === "security-back") {
+            state.route = "settings"; state.settingsTab = "general"; location.hash = "/settings"; await renderRoute();
+        }
+        else if (action === "register-security-passkey") {
+            element.disabled = true;
+            try {
+                await registerPasskey($("#security-passkey-name")?.value || "Этот компьютер");
+                toast("Passkey добавлен"); await pageSecurity();
+            } finally { element.disabled = false; }
+        }
+        else if (action === "security-totp-setup") await startSecurityTotpSetup();
         else if (action === "check-version") await pageVersionSettings();
         else if (action === "start-update") await startVersionUpdate();
         else if (action === "reload") await loadSession();
@@ -950,6 +975,7 @@
                 await registerPasskey(name);
                 toast("Passkey зарегистрирован");
                 if (action === "register-passkey-auth") await loadSession();
+                else if (state.route === "settings/security") await pageSecurity();
                 else await pageSettings();
             } catch (error) {
                 toast(error.message, "error");
@@ -958,7 +984,8 @@
             if (!confirm("Удалить этот Passkey? Убедись, что у тебя останется другой способ MFA.")) return;
             await publicRequest(`/api/web/admin/passkeys/${id}/delete`, "POST", {});
             toast("Passkey удалён");
-            await pageSettings();
+            if (state.route === "settings/security") await pageSecurity();
+            else await pageSettings();
         } else if (action === "mfa-setup") {
             const data = await publicRequest("/api/web/mfa/setup", "POST", {});
             renderMfaSetup(data);
@@ -968,6 +995,11 @@
     }
 
     document.addEventListener("click", async (event) => {
+        if (!event.target.closest(".profile-menu-wrap")) {
+            const menu = $("#profile-menu");
+            if (menu) menu.hidden = true;
+            $("[data-action=profile-menu]")?.setAttribute("aria-expanded", "false");
+        }
         const settingsTabButton = event.target.closest("[data-settings-tab]");
         if (settingsTabButton) { await pageSettings(settingsTabButton.dataset.settingsTab); return; }
         const routeButton = event.target.closest("[data-route]");
@@ -1015,7 +1047,18 @@
         if (actionElement) {
             if (actionElement.dataset.action === "modal-backdrop" && event.target !== actionElement) return;
             if (actionElement.dataset.action === "profile-menu") {
-                showModal("Учётная запись", `<p>Вход выполнен как <strong>${esc(state.session?.user?.name || "Администратор")}</strong>.</p><p class="muted">Сессия защищена MFA.</p>`, '<button class="button danger" data-action="logout">Выйти</button>');
+                const menu = $("#profile-menu");
+                const isOpen = menu && !menu.hidden;
+                if (menu) menu.hidden = isOpen;
+                actionElement.setAttribute("aria-expanded", String(!isOpen));
+                return;
+            }
+            if (actionElement.dataset.action === "open-security") {
+                $("#profile-menu").hidden = true;
+                $("[data-action=profile-menu]").setAttribute("aria-expanded", "false");
+                state.route = "settings/security";
+                location.hash = "/settings/security";
+                await renderRoute();
                 return;
             }
             try { await handleAction(actionElement.dataset.action, actionElement); }
@@ -1027,7 +1070,13 @@
         const form = event.target;
         event.preventDefault();
         try {
-            if (form.id === "web-login-form") {
+            if (form.id === "security-totp-form") {
+                const code = new FormData(form).get("code");
+                await publicRequest("/api/web/mfa/verify", "POST", { code });
+                modalRoot.innerHTML = "";
+                toast("2FA включена");
+                await pageSecurity();
+            } else if (form.id === "web-login-form") {
                 const values = Object.fromEntries(new FormData(form).entries());
                 const data = await publicRequest("/api/web/login", "POST", values);
                 if (data.ok) await loadSession();
@@ -1087,6 +1136,11 @@
                 await pageBroadcasts();
             }
         } catch (error) {
+            if (form.id === "security-totp-form") {
+                const target = $("#security-totp-error");
+                if (target) target.textContent = error.message;
+                return;
+            }
             const errorNode = $("#auth-error");
             if (errorNode) errorNode.textContent = error.message;
             else toast(error.message || "Не удалось сохранить", "error");
@@ -1107,7 +1161,7 @@
         if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
             event.preventDefault(); $("#global-search")?.focus();
         }
-        if (event.key === "Escape") modalRoot.innerHTML = "";
+        if (event.key === "Escape") { modalRoot.innerHTML = ""; const menu = $("#profile-menu"); if (menu) menu.hidden = true; $("[data-action=profile-menu]")?.setAttribute("aria-expanded", "false"); }
     });
 
     $("#global-search")?.addEventListener("input", (event) => {

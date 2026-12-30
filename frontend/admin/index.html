@@ -46,7 +46,15 @@
                     <span class="last-update" id="last-update">Не обновлено</span>
                     <button class="icon-button" type="button" data-action="refresh" title="Обновить" aria-label="Обновить">↻</button>
                     <span class="soon-inline" tabindex="0" data-tip="Это ещё не работает"><button class="icon-button" type="button" disabled aria-label="Уведомления"><svg class="nav-icon" viewBox="0 0 24 24"><path d="M6 17V10a6 6 0 0112 0v7l2 2H4zM10 21h4"/></svg></button></span>
-                    <button class="profile-button" type="button" data-action="profile-menu"><span class="profile-avatar" id="profile-avatar">L</span><span class="profile-name" id="profile-name">Администратор</span><span>⌄</span></button>
+                    <div class="profile-menu-wrap">
+                        <button class="profile-button" type="button" data-action="profile-menu" aria-haspopup="menu" aria-expanded="false" aria-controls="profile-menu"><span class="profile-avatar" id="profile-avatar">L</span><span class="profile-name" id="profile-name">Администратор</span><span class="profile-chevron">⌄</span></button>
+                        <div class="profile-menu" id="profile-menu" role="menu" hidden>
+                            <div class="profile-menu-heading"><span class="profile-avatar small" id="menu-profile-avatar">L</span><div><strong id="menu-profile-name">Администратор</strong><small>Панель администратора</small></div></div>
+                            <button type="button" role="menuitem" data-action="open-security"><span class="menu-item-icon">◈</span><span>Настройки безопасности</span><span class="menu-item-arrow">→</span></button>
+                            <div class="profile-menu-divider"></div>
+                            <button type="button" role="menuitem" class="profile-menu-logout" data-action="logout"><span class="menu-item-icon">↗</span><span>Выйти</span></button>
+                        </div>
+                    </div>
                 </div>
             </header>
             <main id="workspace" class="workspace" tabindex="-1">
