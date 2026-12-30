@@ -235,11 +235,6 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .chart-box { padding: 14px; border: 1px solid var(--line); border-radius: 12px; background: rgba(255,255,255,.018); }
 .chart-box h4 { margin: 0; font-size: 11px; }
 .chart-box svg { display: block; width: 100%; height: 125px; margin-top: 8px; overflow: visible; }
-.chart-box .metric-chart { height: 132px; padding: 5px 0; }
-.chart-gridline { fill: none; stroke: rgba(149,164,188,.12); stroke-width: .8; vector-effect: non-scaling-stroke; }
-.chart-legend { display: flex; gap: 12px; margin: -2px 0 8px; color: var(--muted); font-size: 9px; }
-.chart-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.chart-legend i { width: 7px; height: 7px; border-radius: 50%; background: var(--series-color); box-shadow: 0 0 8px color-mix(in srgb, var(--series-color), transparent 40%); }
 .server-settings-button { width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 10px; background: rgba(255,255,255,.035); color: var(--muted); cursor: pointer; transition: .2s ease; }
 .server-settings-button:hover { color: var(--text); border-color: rgba(139,183,250,.45); background: rgba(139,183,250,.1); transform: rotate(18deg); }
 .server-settings-button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
