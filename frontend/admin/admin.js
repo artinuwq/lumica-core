@@ -580,30 +580,18 @@
         const bindings = bindingData.bindings || bindingData.accounts || [];
         const events = (eventData.events || []).filter((x) => x.subject_user_id === userId);
         const tab = state.userTab;
-        const tabs = [["actions", "Действия"], ["renew", "Продлить"], ["subscriptions", "Подписки"], ["group", "Группа"], ["devices", "Устройства"], ["history", "История"]];
+        const tabs = [["actions", "Действия"], ["renew", "\u041f\u043e\u0434\u043f\u0438\u0441\u043a\u0430"], ["subscriptions", "Подписки"], ["group", "Группа"], ["devices", "Устройства"], ["history", "История"]];
         let body = "";
         if (tab === "actions") body = `
             <div class="client-identity-card"><div><span class="field-label">Имя</span><strong>${esc(user.name || "Без имени")}</strong></div><div><span class="field-label">Username</span><strong>${user.username ? `@${esc(user.username)}` : "—"}</strong></div><div><span class="field-label">Telegram ID</span><strong class="mono">${esc(user.telegram_id || "—")}</strong></div><button class="button secondary" type="button" data-action="edit-user-identity">Изменить идентификацию</button></div>
             <div class="button-row section-gap"><span class="muted">Статус подписки</span>${badge(sub.status || "не задан", sub.status === "active" ? "success" : "warning")}${sub.is_frozen ? badge("Заморожена", "danger") : ""}<button class="button small secondary" type="button" data-action="toggle-freeze" data-user-id="${userId}" data-frozen="${sub.is_frozen ? "1" : "0"}">${sub.is_frozen ? "Разморозить" : "Заморозить"}</button></div>
             `;
         else if (tab === "renew") body = `
-            <div class="subscription-block-summary"><span>Текущая дата окончания</span><strong>${fmtDate(sub.access_until)}</strong><span>Текущая стоимость</span><strong>${money(sub.price_amount)}</strong></div>
-            <form id="user-subscription-form" class="form-grid section-gap">
-                <div class="subscription-block full"><h4>Продление</h4><p>Выберите новую дату окончания или добавьте месяцы к текущему сроку.</p></div>
-
-                <fieldset class="renew-mode full"><legend class="field-label">Продлить</legend><label class="renew-mode-option"><input type="radio" name="renew_mode" value="until" checked><span>До даты</span></label><label class="renew-mode-option"><input type="radio" name="renew_mode" value="duration"><span>На срок</span></label></fieldset>
-                <label class="form-field" data-renew-field="until"><span class="field-label">Продлить до</span><input class="field" type="date" name="access_until" value="${esc((sub.access_until || "").slice(0, 10))}"></label>
-                <label class="form-field" data-renew-field="duration" hidden><span class="field-label">Продлить на</span><select class="select" name="extend_months"><option value="1">1 месяц</option><option value="2">2 месяца</option><option value="3">3 месяца</option><option value="6">6 месяцев</option><option value="12">12 месяцев</option></select></label>
-                <div class="subscription-block full"><h4>\u041f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438</h4></div>
-                <label class="form-field"><span class="field-label">Статус</span><select class="select" name="status"><option value="active" ${sub.status === "active" ? "selected" : ""}>Активна</option><option value="expired" ${sub.status === "expired" ? "selected" : ""}>Истекла</option><option value="paused" ${sub.status === "paused" ? "selected" : ""}>Приостановлена</option><option value="canceled" ${sub.status === "canceled" ? "selected" : ""}>Отменена</option><option value="inactive" ${sub.status === "inactive" ? "selected" : ""}>Неактивна</option><option value="lifetime" ${sub.status === "lifetime" ? "selected" : ""}>Бессрочная</option></select></label>
-                <label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" type="number" min="0" step="0.01" name="price_amount" value="${esc(sub.price_amount || "0")}"></label>
-
-                <label class="form-field"><span class="field-label">День оплаты</span><input class="field" type="number" min="1" max="31" name="billing_day" value="${esc(sub.billing_day || "")}"></label>
-                <label class="form-field"><span class="field-label">Реквизиты / комментарий оплаты</span><input class="field" name="billing_details" value="${esc(sub.billing_details || "")}"></label>
-                <label class="form-field full"><span class="field-label">Заметки</span><textarea class="textarea" name="notes">${esc(sub.notes || "")}</textarea></label>
-                <div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить подписку</button></div>
-            </form>
-            <div class="subscription-type-card"><div><span class="field-label">Тип подписки</span><strong>${esc({ personal: "Личная", family_admin: "Админ семьи", family_member: "Член семьи" }[user.subscription_type] || "Личная")}</strong></div><button class="button secondary" type="button" data-action="edit-user-type">Изменить тип подписки</button></div>`;
+            <div class="subscription-overview">
+                <section class="subscription-overview-card subscription-kind-card"><div><span class="field-label">\u0422\u0438\u043f \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438</span><strong>${esc({ personal: "\u041b\u0438\u0447\u043d\u0430\u044f", family_admin: "\u0410\u0434\u043c\u0438\u043d \u0441\u0435\u043c\u044c\u0438", family_member: "\u0427\u043b\u0435\u043d \u0441\u0435\u043c\u044c\u0438" }[user.subscription_type] || "\u041b\u0438\u0447\u043d\u0430\u044f")}</strong></div><button class="button secondary" type="button" data-action="edit-user-type">\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c \u0442\u0438\u043f</button></section>
+                <section class="subscription-overview-card"><div class="subscription-card-heading"><div><h3>\u0421\u0440\u043e\u043a \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438</h3><p>\u0414\u0430\u0442\u0430 \u043e\u043a\u043e\u043d\u0447\u0430\u043d\u0438\u044f \u0438 \u0433\u0440\u0430\u0444\u0438\u043a \u043e\u043f\u043b\u0430\u0442\u044b</p></div><button class="button small secondary" type="button" data-action="edit-subscription-renewal">\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c</button></div><div class="subscription-read-values"><div><span>\u0414\u0435\u0439\u0441\u0442\u0432\u0443\u0435\u0442 \u0434\u043e</span><strong>${fmtDate(sub.access_until)}</strong></div><div><span>\u0414\u0435\u043d\u044c \u043e\u043f\u043b\u0430\u0442\u044b</span><strong>${sub.billing_day ? `\u041a\u0430\u0436\u0434\u043e\u0435 ${number(sub.billing_day)} \u0447\u0438\u0441\u043b\u043e` : "\u041d\u0435 \u0437\u0430\u0434\u0430\u043d"}</strong></div></div></section>
+                <section class="subscription-overview-card"><div class="subscription-card-heading"><div><h3>\u041f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438</h3><p>\u0421\u0442\u0430\u0442\u0443\u0441, \u0446\u0435\u043d\u0430 \u0438 \u0440\u0435\u043a\u0432\u0438\u0437\u0438\u0442\u044b</p></div><button class="button small secondary" type="button" data-action="edit-subscription-settings">\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c</button></div><div class="subscription-read-values"><div><span>\u0421\u0442\u0430\u0442\u0443\u0441</span><strong>${badge(sub.status || "\u041d\u0435 \u0437\u0430\u0434\u0430\u043d", sub.status === "active" ? "success" : "warning")}${sub.is_frozen ? ` ${badge("\u0417\u0430\u043c\u043e\u0440\u043e\u0436\u0435\u043d\u0430", "danger")}` : ""}</strong></div><div><span>\u0421\u0442\u043e\u0438\u043c\u043e\u0441\u0442\u044c</span><strong>${money(sub.price_amount)}</strong></div><div class="subscription-read-wide"><span>\u0420\u0435\u043a\u0432\u0438\u0437\u0438\u0442\u044b / \u043a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439</span><strong>${esc(sub.billing_details || "\u041d\u0435 \u0437\u0430\u0434\u0430\u043d\u044b")}</strong></div><div class="subscription-read-wide"><span>\u0417\u0430\u043c\u0435\u0442\u043a\u0438</span><strong>${esc(sub.notes || "\u041d\u0435\u0442 \u0437\u0430\u043c\u0435\u0442\u043e\u043a")}</strong></div></div></section>
+            </div>`;
         else if (tab === "subscriptions") {
             const sourceRows = bindings.map((b) => `<tr><td>${esc(b.panel_name || b.panel_id || "Панель")}</td><td>${esc(b.identifier || b.email || b.username || "—")}</td><td>${badge(b.status || "—", b.status === "active" ? "success" : "warning")}</td><td>${esc(b.inbound_remark || b.external_inbound_id || "—")}</td></tr>`).join("");
             state.currentServerOrder = (data.server_priority?.servers || []).map((item) => item.panel_id);
@@ -735,7 +723,6 @@
         workspace.innerHTML = `${settingsTabs("general")}${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}<div class="grid two-col">
                 ${panel("Поддержка и описание подписки", `<form id="settings-form" class="form-grid"><label class="form-field full"><span class="field-label">Ссылка на поддержку</span><input class="field" name="support_url" value="${esc(subscription.support_url || "")}" placeholder="https://t.me/..."></label><label class="form-field full"><span class="field-label">Описание мульти-подписки</span><textarea class="textarea" name="description">${esc(subscription.description || "")}</textarea></label><div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}
                 ${panel("Интеграции", `<div class="data-list"><div class="data-row"><div><strong>Telegram Login · OpenID Connect</strong><small>Проверка состояния интеграции по текущей веб-сессии</small></div>${badge(session.telegram_login ? "Настроен" : "Не настроен", session.telegram_login ? "success" : "warning")}</div><div class="data-row"><div><strong>Время последней сессии</strong><small>Авторизация администратора</small></div><div class="data-row-value">${fmtDate(new Date(), true)}</div></div><div class="data-row"><div><strong>Многофакторная защита</strong><small>Обязательная проверка для веб-админки</small></div>${badge(session.mfa?.passed ? "Подтверждена" : "Не подтверждена", session.mfa?.passed ? "success" : "danger")}</div></div>`)}
-                ${panel("Информация о веб-версии", `<div class="notice">Это отдельная desktop/web-версия. Существующий Telegram Mini App и его мобильные экраны не используются этой страницей.</div><p class="muted mt-12">Секреты Telegram, Bot Token и секреты панелей остаются на backend.</p>`)}
             </div>`;
     }
 
@@ -904,6 +891,13 @@
             const groupOptions = groups.map((group) => `<option value="${esc(group.id)}" ${Number(group.id) === Number(user.group_id) ? "selected" : ""}>${esc(group.name || `Семья #${group.id}`)}</option>`).join("");
             const currentType = user.subscription_type || (user.group_id ? (state.user?.group?.is_admin ? "family_admin" : "family_member") : "personal");
             showModal("Тип подписки", `<form id="user-type-form" class="form-grid"><label class="form-field full"><span class="field-label">Тип клиента</span><select class="select" name="subscription_type"><option value="personal" ${currentType === "personal" ? "selected" : ""}>Личная</option><option value="family_admin" ${currentType === "family_admin" ? "selected" : ""}>Администратор семьи</option><option value="family_member" ${currentType === "family_member" ? "selected" : ""}>Член семьи</option></select></label><label class="form-field full" id="user-type-group-field" ${currentType === "family_member" ? "" : "hidden"}><span class="field-label">Семья</span><select class="select" name="group_id" ${currentType === "family_member" ? "required" : ""}>${groupOptions || '<option value="">Нет доступных семей</option>'}</select></label></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-type-form">Сохранить</button>');
+        }
+        else if (action === "edit-subscription-renewal") {
+            const sub = state.user?.subscription || {};
+            showModal("Изменить срок подписки", `<form id="user-renewal-form" class="form-grid"><fieldset class="renew-mode full"><legend class="field-label">Продлить</legend><label class="renew-mode-option"><input type="radio" name="renew_mode" value="until" checked><span>До даты</span></label><label class="renew-mode-option"><input type="radio" name="renew_mode" value="duration"><span>На срок</span></label></fieldset><label class="form-field" data-renew-field="until"><span class="field-label">Новая дата окончания</span><input class="field" type="date" name="access_until" value="${esc((sub.access_until || "").slice(0, 10))}"></label><label class="form-field" data-renew-field="duration" hidden><span class="field-label">Продлить на</span><select class="select" name="extend_months"><option value="1">1 месяц</option><option value="2">2 месяца</option><option value="3">3 месяца</option><option value="6">6 месяцев</option><option value="12">12 месяцев</option></select></label></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-renewal-form">Сохранить</button>');
+        } else if (action === "edit-subscription-settings") {
+            const sub = state.user?.subscription || {};
+            showModal("Параметры подписки", `<form id="user-subscription-settings-form" class="form-grid"><label class="form-field"><span class="field-label">Статус</span><select class="select" name="status"><option value="active" ${sub.status === "active" ? "selected" : ""}>Активна</option><option value="expired" ${sub.status === "expired" ? "selected" : ""}>Истекла</option><option value="paused" ${sub.status === "paused" ? "selected" : ""}>Приостановлена</option><option value="canceled" ${sub.status === "canceled" ? "selected" : ""}>Отменена</option><option value="inactive" ${sub.status === "inactive" ? "selected" : ""}>Неактивна</option><option value="lifetime" ${sub.status === "lifetime" ? "selected" : ""}>Бессрочная</option></select></label><label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" type="number" min="0" step="0.01" name="price_amount" value="${esc(sub.price_amount || "0")}"></label><label class="form-field"><span class="field-label">День оплаты</span><input class="field" type="number" min="1" max="31" name="billing_day" value="${esc(sub.billing_day || "")}"></label><label class="form-field"><span class="field-label">Реквизиты / комментарий</span><input class="field" name="billing_details" value="${esc(sub.billing_details || "")}"></label><label class="form-field full"><span class="field-label">Заметки</span><textarea class="textarea" name="notes">${esc(sub.notes || "")}</textarea></label></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-subscription-settings-form">Сохранить</button>');
         }
         else if (action === "toggle-freeze") {
             const frozen = element.dataset.frozen !== "1";
@@ -1168,17 +1162,24 @@
                 await request(`/api/admin/users/${id}/subscription`, { method: "POST", body: values });
                 modalRoot.innerHTML = "";
                 toast("Тип подписки обновлён"); await pageUserDetail(id);
-            } else if (form.id === "user-subscription-form") {
+            } else if (form.id === "user-renewal-form") {
                 const id = Number(state.route.split("/")[1]);
                 const values = Object.fromEntries(new FormData(form).entries());
-                const renewMode = values.renew_mode;
+                const mode = values.renew_mode;
                 delete values.renew_mode;
-                if (renewMode === "duration") delete values.access_until;
+                if (mode === "duration") delete values.access_until;
                 else delete values.extend_months;
-                if (values.billing_day === "") values.billing_day = null;
                 if (values.access_until === "") values.access_until = null;
                 await request(`/api/admin/users/${id}/subscription`, { method: "POST", body: values });
-                toast("Подписка обновлена"); state.userTab = "renew"; await pageUserDetail(id);
+                modalRoot.innerHTML = "";
+                toast("Срок подписки обновлён"); await pageUserDetail(id);
+            } else if (form.id === "user-subscription-settings-form") {
+                const id = Number(state.route.split("/")[1]);
+                const values = Object.fromEntries(new FormData(form).entries());
+                if (values.billing_day === "") values.billing_day = null;
+                await request(`/api/admin/users/${id}/subscription`, { method: "POST", body: values });
+                modalRoot.innerHTML = "";
+                toast("Параметры подписки сохранены"); await pageUserDetail(id);
             } else if (form.id === "new-user-form") {
                 const values = Object.fromEntries(new FormData(form).entries());
                 values.allow_placeholder = values.allow_placeholder === "1";
