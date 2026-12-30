@@ -30,6 +30,10 @@ def _ensure_schema_compatibility() -> None:
         if "show_in_app" not in inbound_cols:
             conn.execute(text("ALTER TABLE inbounds ADD COLUMN show_in_app INTEGER NOT NULL DEFAULT 1"))
 
+        panel_inbound_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(panel_inbounds)").fetchall()}
+        if panel_inbound_cols and "display_name" not in panel_inbound_cols:
+            conn.execute(text("ALTER TABLE panel_inbounds ADD COLUMN display_name VARCHAR(64)"))
+
         vpn_cols = {row[1] for row in conn.exec_driver_sql("PRAGMA table_info(vpn_accounts)").fetchall()}
         if "panel_inbound_ref_id" not in vpn_cols:
             conn.execute(text("ALTER TABLE vpn_accounts ADD COLUMN panel_inbound_ref_id INTEGER"))

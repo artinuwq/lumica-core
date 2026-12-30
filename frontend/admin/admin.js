@@ -410,7 +410,7 @@
         $$(".nav-item").forEach((item) => {
             let active = item.dataset.route === state.route || (state.route.startsWith("users/") && item.dataset.route === "users");
             if (state.route === "admin/payments" && item.dataset.route === "admin/finance") active = true;
-            if (state.route === "admin/broadcasts" && item.dataset.route === "admin/notifications") active = true;
+            if (["admin/broadcasts", "admin/broadcast-log"].includes(state.route) && item.dataset.route === "admin/notifications") active = true;
             item.classList.toggle("active", active);
         });
     }
@@ -418,8 +418,8 @@
     function titleForRoute(route) {
         const titles = {
             users: "Пользователи", "admin/overview": "Главная", "settings/security": "Безопасность", "admin/applications": "Заявки",
-            "admin/payments": "Платежи", "admin/finance": "Финансы", "admin/notifications": "Центр событий",
-            "admin/broadcasts": "Рассылки", servers: "Сервера", settings: "Настройки",
+            "admin/payments": "Платежи", "admin/finance": "Финансы", "admin/notifications": "Уведомления",
+            "admin/broadcasts": "Рассылки", "admin/broadcast-log": "Журнал рассылок", servers: "Сервера", settings: "Настройки",
         };
         return titles[route] || (route.startsWith("users/") ? "Карточка пользователя" : "Lumica Admin");
     }
@@ -439,8 +439,8 @@
             else if (state.route === "admin/applications") await pageApplications();
             else if (state.route === "admin/payments") await pagePayments();
             else if (state.route === "admin/finance") await pageFinance();
-            else if (state.route === "admin/notifications") await pageEvents();
-            else if (state.route === "admin/broadcasts") await pageBroadcasts();
+            else if (state.route === "admin/notifications" || state.route === "admin/broadcasts") await pageBroadcasts("send");
+            else if (state.route === "admin/broadcast-log") await pageBroadcasts("log");
             else if (state.route === "servers") await pageServers();
             else if (state.route === "settings") await pageSettings();
             else if (state.route === "settings/security") await pageSecurity();
@@ -579,8 +579,12 @@
         const records = (deviceData.records || []).filter((x) => Number(x.user_id) === userId);
         const bindings = bindingData.bindings || bindingData.accounts || [];
         const events = (eventData.events || []).filter((x) => x.subject_user_id === userId);
-        const tab = state.userTab;
         const tabs = [["actions", "Действия"], ["renew", "\u041f\u043e\u0434\u043f\u0438\u0441\u043a\u0430"], ["subscriptions", "Подписки"], ["group", "Группа"], ["devices", "Устройства"], ["history", "История"]];
+        if (!group) {
+            tabs.splice(tabs.findIndex(([key]) => key === "group"), 1);
+            if (state.userTab === "group") state.userTab = "actions";
+        }
+        const tab = state.userTab;
         let body = "";
         if (tab === "actions") body = `
             <div class="client-identity-card"><div><span class="field-label">Имя</span><strong>${esc(user.name || "Без имени")}</strong></div><div><span class="field-label">Username</span><strong>${user.username ? `@${esc(user.username)}` : "—"}</strong></div><div><span class="field-label">Telegram ID</span><strong class="mono">${esc(user.telegram_id || "—")}</strong></div><button class="button secondary" type="button" data-action="edit-user-identity">Изменить идентификацию</button></div>
@@ -630,36 +634,47 @@
         const data = await request("/api/admin/payment-requests");
         const items = data.data || [];
         const rows = items.map((item) => `<tr><td><strong>${esc(item.payer_name || `Плательщик #${item.payer_user_id}`)}</strong><small>${item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "—")}`}</small></td><td>${money(item.amount)}</td><td>${(item.subscriptions || []).map((s) => esc(s.user_name)).join(", ") || "—"}</td><td>${fmtDate(item.created_at, true)}</td><td>${badge(item.status, item.status === "extended" ? "success" : item.status === "rejected" ? "danger" : item.status === "pending" ? "warning" : "neutral")}</td><td><div class="button-row">${item.has_receipt ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">Чек</button>` : ""}${item.status === "pending" ? `<button class="button small primary" data-action="confirm-payment" data-id="${item.id}">Подтвердить</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">Отклонить</button>` : item.status === "confirmed" ? `<button class="button small primary" data-action="extend-payment" data-id="${item.id}">Продлить</button><button class="button small secondary" data-action="skip-payment" data-id="${item.id}">Пропустить</button>` : "—"}</div></td></tr>`).join("");
-        workspace.innerHTML = `${pageHeader("Финансы · Платёжные заявки", "Проверка платежных заявок. Оригиналы чеков остаются в Telegram и не сохраняются на VPS.", `<button class="button secondary" data-route="admin/finance">← К финансам</button>`)}<div class="subnav"><button data-route="admin/finance">Прогноз и расходы</button><button class="active" data-route="admin/payments">Платёжные заявки</button></div>${panel("Платёжные заявки", table(["Плательщик", "Сумма", "За кого", "Дата", "Статус", "Действия"], rows, "Платёжных заявок пока нет"))}`;
+        workspace.innerHTML = `${pageHeader("Финансы · Платёжные заявки", "Проверка платежных заявок. Оригиналы чеков остаются в Telegram и не сохраняются на VPS.", `<button class="button secondary" data-route="admin/finance">← К финансам</button>`)}<div class="subnav"><button data-route="admin/finance">Прогноз</button><button class="active" data-route="admin/payments">Платёжные заявки</button></div>${panel("Платёжные заявки", table(["Плательщик", "Сумма", "За кого", "Дата", "Статус", "Действия"], rows, "Платёжных заявок пока нет"))}`;
     }
 
     async function pageFinance() {
-        const data = await request("/api/admin/finance/summary");
+        const [data, paymentData] = await Promise.all([request("/api/admin/finance/summary"), request("/api/admin/payment-requests?status=pending").catch(() => ({ data: [] }))]);
         const s = data.summary || {};
         const byDay = s.by_day || {};
         const debtors = s.debtors || [];
         const days = Object.entries(byDay).map(([key, v]) => `<div class="data-row"><div><strong>${key === "none" ? "Без дня оплаты" : key === "other" ? "Другие даты" : `День ${key}`}</strong><small>${number(v.payers)} плательщиков</small></div><div class="data-row-value">${money(v.amount)}</div></div>`).join("");
         const debtorRows = debtors.map((d) => `<tr><td><strong>${esc(d.name)}</strong><small>${d.username ? `@${esc(d.username)}` : `ID ${d.user_id}`}</small></td><td>${money(d.amount)}</td><td>${number(d.periods)}</td><td>${fmtDate(d.due_date)}</td><td><button class="button small secondary" data-open-user="${d.user_id}">Профиль</button></td></tr>`).join("");
+        const paymentRows = (paymentData.data || []).map((item) => `<tr><td><strong>${esc(item.payer_name || `\u041f\u043b\u0430\u0442\u0435\u043b\u044c\u0449\u0438\u043a #${item.payer_user_id}`)}</strong><small>${item.payer_username ? `@${esc(item.payer_username)}` : `Telegram ID ${esc(item.payer_telegram_id || "\u2014")}`}</small></td><td>${money(item.amount)}</td><td>${(item.subscriptions || []).map((sub) => esc(sub.user_name)).join(", ") || "\u2014"}</td><td>${fmtDate(item.created_at, true)}</td><td>${item.has_receipt ? `<button class="button small secondary" data-action="receipt" data-id="${item.id}">\u0427\u0435\u043a</button>` : "?"}</td><td><div class="button-row"><button class="button small primary" data-action="confirm-payment" data-id="${item.id}">\u041f\u043e\u0434\u0442\u0432\u0435\u0440\u0434\u0438\u0442\u044c</button><button class="button small danger" data-action="reject-payment" data-id="${item.id}">\u041e\u0442\u043a\u043b\u043e\u043d\u0438\u0442\u044c</button></div></td></tr>`).join("");
         workspace.innerHTML = `${pageHeader("Финансы", "Прогноз подписочных поступлений, расходы и задолженность.", `${soonButton("Рассчитать заново")}${soonButton("Экспорт")}<button class="button secondary" data-route="admin/payments">Платёжные заявки →</button>`)}
-            <div class="subnav"><button class="active" data-route="admin/finance">Прогноз и расходы</button><button data-route="admin/payments">Платёжные заявки</button><span class="muted subnav-note">Расчёт на ${fmtDate(s.today)}</span></div>
+            <div class="subnav"><button class="active" data-route="admin/finance">Прогноз</button><button data-route="admin/payments">Платёжные заявки</button><span class="muted subnav-note">Расчёт на ${fmtDate(s.today)}</span></div>
             <div class="grid stats-grid">${stat("Ожидаемые поступления", money(s.receipts), `${number(s.payers)} плательщиков`, "↗", "green")}${stat("Расходы", money(s.expenses), "Регулярные расходы в месяц", "↘", "amber")}${stat("Результат", money(s.income), "Поступления минус расходы", "₽", Number(s.income) >= 0 ? "green" : "red")}${stat("Задолженность", money(s.debt?.amount), `${number(s.debt?.count)} должников`, "!", "amber")}</div>
-            ${panel("Фактические поступления", `<div class="notice warning">Фактическая финансовая лента пока не подключена. В проекте существуют отдельные модели Payment и PaymentRequest; перед суммированием их нужно сопоставить и исключить двойной учёт. Подтверждение платежей доступно в разделе платёжных заявок.</div>`, '<button class="button small secondary" data-route="admin/payments">Открыть заявки →</button>')}
+            ${panel("\u0417\u0430\u044f\u0432\u043a\u0438 \u043d\u0430 \u043e\u043f\u043b\u0430\u0442\u0443", table(["\u041f\u043b\u0430\u0442\u0435\u043b\u044c\u0449\u0438\u043a", "\u0421\u0443\u043c\u043c\u0430", "\u0417\u0430 \u043a\u043e\u0433\u043e", "\u0414\u0430\u0442\u0430", "\u0427\u0435\u043a", "\u0414\u0435\u0439\u0441\u0442\u0432\u0438\u044f"], paymentRows, "\u041d\u0435\u0442 \u043e\u0436\u0438\u0434\u0430\u044e\u0449\u0438\u0445 \u043f\u043b\u0430\u0442\u0451\u0436\u043d\u044b\u0445 \u0437\u0430\u044f\u0432\u043e\u043a"), '<button class="button small secondary" data-route="admin/payments">\u0412\u0441\u0435 \u0437\u0430\u044f\u0432\u043a\u0438 &rarr;</button>')}
             <div class="grid two-col section-gap">${panel("Прогноз по дням оплаты", `<div class="data-list">${days || '<div class="empty-state">Нет данных по дням оплаты</div>'}</div>`)}${panel("Ближайший платёж", s.next_payment ? `<div class="kv-grid"><div class="kv"><span>Дата</span><strong>${fmtDate(s.next_payment.date)}</strong></div><div class="kv"><span>Сумма</span><strong>${money(s.next_payment.amount)}</strong></div><div class="kv"><span>Плательщики</span><strong>${number(s.next_payment.payers)}</strong></div></div>` : '<div class="empty-state">Ближайший платёж не рассчитан</div>')}</div>
-            ${panel("Регулярные расходы", `<form id="expenses-form" class="form-grid"><label class="form-field"><span class="field-label">Расходы в месяц, ₽</span><input class="field" name="amount" type="number" min="0" step="0.01" value="${esc(s.expenses || "0")}"></label><div class="form-field form-actions"><button class="button primary" type="submit">Сохранить расходы</button></div></form><p class="muted">Это регулярная сумма для расчёта результата, а не бухгалтерская запись о фактической оплате.</p>`)}
             ${panel("Должники", table(["Плательщик", "Долг", "Периодов", "Срок оплаты", ""], debtorRows, "Должников нет"))}`;
     }
 
-    async function pageEvents() {
+    async function pageAudit() {
         const data = await request("/api/admin/audit/events?limit=200");
         const events = data.events || [];
         const rows = events.map((e) => `<div class="event-row"><span class="event-dot"></span><div><strong>${esc(e.action)}</strong><p>${esc(e.subject || "Система")} · ${esc(JSON.stringify(e.changes || {}))}</p></div><time>${fmtDate(e.created_at, true)}</time></div>`).join("");
-        workspace.innerHTML = `${pageHeader("Уведомления", "История действий администратора. Инфраструктурные инциденты будут подключены отдельным источником.", `<button class="button secondary" data-route="admin/broadcasts">Рассылки →</button>`)}<div class="subnav"><button class="active" data-route="admin/notifications">События</button><button data-route="admin/broadcasts">Рассылки</button></div>${panel("Журнал действий", rows || '<div class="empty-state">Событий пока нет</div>')}`;
+        workspace.innerHTML = `${settingsTabs("audit")}${pageHeader("Журнал аудита", "История действий администраторов.")}${panel("События", rows || '<div class="empty-state">Событий пока нет</div>')}`;
     }
 
-    async function pageBroadcasts() {
+    async function pageBroadcasts(tab = "send") {
+        const tabs = `<div class="subnav"><button class="${tab === "send" ? "active" : ""}" data-route="admin/notifications">Рассылки</button><button class="${tab === "log" ? "active" : ""}" data-route="admin/broadcast-log">Журнал рассылок</button></div>`;
+        if (tab === "log") {
+            const data = await request("/api/admin/audit/events?limit=250");
+            const events = (data.events || []).filter((event) => event.action === "broadcast_sent");
+            const rows = events.map((event) => {
+                const changes = event.changes || {};
+                return `<article class="broadcast-log-row"><div><strong>${esc({ news: "Новости", important: "Важное", maintenance: "Технические работы", ad: "Объявление" }[changes.type] || "Рассылка")}</strong><small>${fmtDate(event.created_at, true)} · ${esc(event.actor || "Администратор")}</small></div><div class="broadcast-log-stats"><span>Доставлено <strong>${number(changes.sent)}</strong></span><span>Ошибок <strong>${number(changes.failed)}</strong></span><span>Получателей <strong>${number(changes.total)}</strong></span></div></article>`;
+            }).join("");
+            workspace.innerHTML = `${pageHeader("Уведомления", "Рассылки клиентам и история их доставки.")}${tabs}${panel("Журнал рассылок", rows || '<div class="empty-state">Рассылок пока нет</div>')}`;
+            return;
+        }
         const usersData = await request("/api/admin/users");
         const users = usersData.users || [];
-        workspace.innerHTML = `${pageHeader("Уведомления · Рассылки", "Отправка сообщений выбранным клиентам через Telegram.", `<button class="button secondary" data-route="admin/notifications">← К событиям</button>`)}<div class="subnav"><button data-route="admin/notifications">События</button><button class="active" data-route="admin/broadcasts">Рассылки</button></div>
+        workspace.innerHTML = `${pageHeader("Уведомления", "Отправка сообщений выбранным клиентам через Telegram.")}${tabs}
             ${panel("Новая рассылка", `<form id="broadcast-form" class="form-grid">
                 <label class="form-field"><span class="field-label">Тип сообщения</span><select class="select" name="type"><option value="news">Новости</option><option value="important">Важное</option><option value="maintenance">Технические работы</option><option value="ad">Объявление</option></select></label>
                 <label class="form-field"><span class="field-label">Аудитория</span><select class="select" name="audience"><option value="all">Все найденные клиенты (${users.length})</option><option value="active">С выбором вручную — см. список</option></select></label>
@@ -674,8 +689,13 @@
         const [data, status] = await Promise.all([request("/api/admin/panels"), request("/api/admin/status?refresh=0")]);
         const panels = data.panels || [];
         const statusById = new Map((status.panels || []).map((p) => [p.id, p]));
+        const loadById = new Map(await Promise.all(panels.map(async (panel) => {
+            const history = await request(`/api/admin/panels/${encodeURIComponent(panel.id)}/history?period=1h`).catch(() => ({ samples: [] }));
+            const latest = [...(history.samples || [])].reverse().find((sample) => sample.ok && (sample.cpu_pct != null || sample.mem_pct != null));
+            return [panel.id, latest || {}];
+        })));
         const cards = panels.map((p) => {
-            const m = statusById.get(p.id) || {};
+            const m = { ...(statusById.get(p.id) || {}), ...(loadById.get(p.id) || {}) };
             return `<article class="server-card" data-open-server="${esc(p.id)}"><div class="server-title"><div><h3>${esc(p.name || p.id)}</h3><p>${esc(p.region || p.provider || "")}</p></div>${badge(p.health_status || (m.ok ? "online" : "unknown"), p.health_status === "green" || m.ok ? "success" : p.health_status === "red" ? "danger" : "warning")}</div><div class="server-metrics"><div class="metric-mini"><span>CPU</span><strong>${m.cpu_pct == null ? "—" : `${number(m.cpu_pct)}%`}</strong></div><div class="metric-mini"><span>RAM</span><strong>${m.mem_pct == null ? "—" : `${number(m.mem_pct)}%`}</strong></div><div class="metric-mini"><span>Клиенты</span><strong>${number(m.online_clients)}</strong></div></div><div class="server-foot"><span>${esc(p.provider || "3x-ui")}</span><span>Обновлено: ${fmtDate(p.last_ok_at, true)}</span></div></article>`;
         }).join("");
         workspace.innerHTML = `${pageHeader("Сервера", "Состояние панелей и реальные доступные метрики. История строится только по сохранённым замерам.", `<button class="button secondary" data-action="sync-inbounds">Синхронизировать inbound</button><button class="button primary" data-action="create-panel">＋ Добавить сервер</button>`)}<div class="server-grid">${cards || '<div class="empty-state">Серверы не настроены</div>'}</div><div id="server-detail" class="section-gap"></div>`;
@@ -686,34 +706,48 @@
         state.selectedPanelId = panelId;
         const p = (state.panels || []).find((item) => item.id === panelId);
         if (!p) return;
-        const [metrics, history, inboundData] = await Promise.all([
-            request(`/api/admin/panels/${encodeURIComponent(panelId)}/metrics`).catch(() => ({})),
+        const [history, inboundData] = await Promise.all([
             request(`/api/admin/panels/${encodeURIComponent(panelId)}/history?period=${encodeURIComponent(period)}`).catch(() => ({ samples: [] })),
             request("/api/admin/panel-inbounds").catch(() => ({ inbounds: [] })),
         ]);
         const samples = history.samples || [];
         const inbounds = (inboundData.inbounds || []).filter((item) => item.panel_id === panelId);
-        const inboundRows = inbounds.map((item) => `<tr><td><strong>${esc(item.remark || `Inbound #${item.external_inbound_id}`)}</strong><small>${esc(item.protocol || "—")}</small></td><td>${esc(item.port || "—")}</td><td>${badge(item.enabled ? "Включён" : "Отключён", item.enabled ? "success" : "warning")}</td><td>${badge(item.show_in_app ? "Показывается" : "Скрыт", item.show_in_app ? "success" : "neutral")}</td><td><div class="button-row"><button class="button small secondary" data-action="inbound-clients" data-id="${item.id}">Клиенты</button><button class="button small secondary" data-action="inbound-visibility" data-id="${item.id}" data-visible="${item.show_in_app ? "1" : "0"}">${item.show_in_app ? "Скрыть" : "Показать"}</button></div></td></tr>`).join("");
-        const chart = (label, key) => {
-            const points = samples.filter((s) => s[key] !== null && s[key] !== undefined).map((s) => Number(s[key]));
-            if (points.length < 2) return `<div class="chart-box"><h4>${label}</h4><div class="chart-empty">Недостаточно исторических данных</div></div>`;
-            const min = Math.min(...points), max = Math.max(...points), span = max - min || 1;
-            const coords = points.map((v, i) => `${(i / (points.length - 1)) * 100},${110 - ((v - min) / span) * 90}`).join(" ");
-            return `<div class="chart-box"><h4>${label}</h4><svg viewBox="0 0 100 120" preserveAspectRatio="none"><polyline points="${coords}" fill="none" stroke="#a78bfa" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><small class="muted">Мин. ${number(min)} · Макс. ${number(max)}</small></div>`;
+        const inboundRows = inbounds.map((item) => `<tr><td><strong>${esc(item.display_name || item.remark || `Inbound #${item.external_inbound_id}`)}</strong><small>${esc(item.protocol || "—")}</small></td><td>${esc(item.port || "—")}</td><td>${badge(item.enabled ? "Включён" : "Отключён", item.enabled ? "success" : "warning")}</td><td>${badge(item.show_in_app ? "Показывается" : "Скрыт", item.show_in_app ? "success" : "neutral")}</td><td><div class="button-row"><button class="button small secondary" data-action="edit-inbound-name" data-id="${item.id}">Название</button><button class="button small secondary" data-action="inbound-visibility" data-id="${item.id}" data-visible="${item.show_in_app ? "1" : "0"}">${item.show_in_app ? "Скрыть" : "Показать"}</button></div></td></tr>`).join("");
+        const chart = (label, series) => {
+            const prepared = series.map((item) => ({ ...item, points: samples.filter((sample) => sample[item.key] !== null && sample[item.key] !== undefined).map((sample) => Number(sample[item.key])).filter(Number.isFinite) }));
+            if (prepared.every((item) => item.points.length < 2)) return `<div class="chart-box"><h4>${label}</h4><div class="chart-empty">Недостаточно исторических данных</div></div>`;
+            const values = prepared.flatMap((item) => item.points);
+            const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+            const paths = prepared.filter((item) => item.points.length > 1).map((item) => {
+                const coords = item.points.map((value, index) => `${8 + (index / (item.points.length - 1)) * 84},${96 - ((value - min) / span) * 82}`);
+                return `<polyline points="${coords.join(" ")}" fill="none" stroke="${item.color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"/><g fill="${item.color}" stroke="#111827" stroke-width="1.5" vector-effect="non-scaling-stroke">${coords.map((point) => `<circle cx="${point.split(",")[0]}" cy="${point.split(",")[1]}" r="2.3"/>`).join("")}</g>`;
+            }).join("");
+            const legend = series.length > 1 ? `<div class="chart-legend">${series.map((item) => `<span><i style="--series-color:${item.color}"></i>${item.label}</span>`).join("")}</div>` : "";
+            return `<div class="chart-box"><h4>${label}</h4><svg class="metric-chart" viewBox="0 0 100 104" preserveAspectRatio="none"><path class="chart-gridline" d="M4 14H96M4 55H96M4 96H96"/>${paths}</svg>${legend}<small class="muted">Мин. ${number(min)} · Макс. ${number(max)}</small></div>`;
         };
         const target = $("#server-detail");
-        target.innerHTML = `<div class="panel"><div class="panel-header"><div><h3>${esc(p.name || p.id)}</h3><small class="muted">${esc(p.base_url || "")}</small></div><div class="button-row"><button class="button small secondary" data-action="edit-panel" data-id="${esc(p.id)}">Настроить</button><button class="button small secondary" data-action="rotate-panel-secret" data-id="${esc(p.id)}">Сменить доступ</button><button class="button small secondary" data-action="toggle-panel-active" data-id="${esc(p.id)}" data-active="${p.is_active ? "1" : "0"}">${p.is_active ? "Отключить" : "Включить"}</button><button class="button small danger" data-action="delete-panel" data-id="${esc(p.id)}">Удалить</button><button class="button small ghost" data-action="close-server">Закрыть</button></div></div><div class="kv-grid"><div class="kv"><span>Состояние</span><strong>${badge(p.health_status || "—")}</strong></div><div class="kv"><span>Последняя проверка</span><strong>${fmtDate(p.last_ok_at, true)}</strong></div><div class="kv"><span>Провайдер</span><strong>${esc(p.provider || "—")}</strong></div></div><div class="button-row mt-12">${soonButton("Клиенты")}${soonButton("Логи")}${soonButton("Диск")}</div><div class="notice mt-12">${esc(metrics.text || p.error_message || "Панель не вернула текстовую диагностику.")}</div><div class="subnav section-gap"><button data-history-period="1h" data-panel-id="${esc(p.id)}" class="${period === "1h" ? "active" : ""}">1 час</button><button data-history-period="24h" data-panel-id="${esc(p.id)}" class="${period === "24h" ? "active" : ""}">24 часа</button><button data-history-period="7d" data-panel-id="${esc(p.id)}" class="${period === "7d" ? "active" : ""}">7 дней</button><button data-action="sync-panel-inbounds" data-id="${esc(p.id)}">Синхронизировать inbound</button></div><div class="chart-grid section-gap">${chart("CPU %", "cpu_pct")}${chart("RAM %", "mem_pct")}${chart("Network down · raw netIO", "net_down_bps")}${chart("Network up · raw netIO", "net_up_bps")}${chart("Онлайн-клиенты", "online_clients")}</div><p class="muted mt-12">Для Network-полей показано исходное значение панели: единица измерения netIO пока не подтверждена. Исторические Disk/Uptime в текущей модели отсутствуют и не подменяются нулями.</p>${panel("Inbound этой панели", table(["Inbound", "Порт", "Состояние", "В приложении", "Действия"], inboundRows, "Inbound пока не синхронизированы"))}</div>`;
+        target.innerHTML = `<div class="panel"><div class="panel-header"><div><h3>${esc(p.name || p.id)}</h3></div><div class="button-row"><button class="server-settings-button" type="button" data-action="panel-settings" data-id="${esc(p.id)}" aria-label="Настройки сервера" title="Настройки сервера"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8.2a3.8 3.8 0 1 0 0 7.6 3.8 3.8 0 0 0 0-7.6Z"/><path d="m19.4 13.5 1.1.9-1.6 2.8-1.4-.5a7.8 7.8 0 0 1-1.6.9l-.3 1.5h-3.2l-.3-1.5a7.8 7.8 0 0 1-1.6-.9l-1.4.5-1.6-2.8 1.1-.9a7.5 7.5 0 0 1 0-1.9l-1.1-.9L7.1 8l1.4.5a7.8 7.8 0 0 1 1.6-.9l.3-1.5h3.2l.3 1.5a7.8 7.8 0 0 1 1.6.9l1.4-.5 1.6 2.8-1.1.9a7.5 7.5 0 0 1 0 1.8Z"/></svg></button><button class="button small ghost" data-action="close-server">Закрыть</button></div></div><div class="kv-grid"><div class="kv"><span>Состояние</span><strong>${badge(p.health_status || "—")}</strong></div><div class="kv"><span>Последняя проверка</span><strong>${fmtDate(p.last_ok_at, true)}</strong></div><div class="kv"><span>Провайдер</span><strong>${esc(p.provider || "—")}</strong></div></div><div class="subnav section-gap"><button data-history-period="1h" data-panel-id="${esc(p.id)}" class="${period === "1h" ? "active" : ""}">1 час</button><button data-history-period="24h" data-panel-id="${esc(p.id)}" class="${period === "24h" ? "active" : ""}">24 часа</button><button data-history-period="7d" data-panel-id="${esc(p.id)}" class="${period === "7d" ? "active" : ""}">7 дней</button><button data-action="sync-panel-inbounds" data-id="${esc(p.id)}">Синхронизировать inbound</button></div><div class="chart-grid section-gap">${chart("CPU %", [{ key: "cpu_pct", label: "CPU", color: "#a78bfa" }])}${chart("RAM %", [{ key: "mem_pct", label: "RAM", color: "#63c7b2" }])}${chart("Сеть · исходный netIO", [{ key: "net_up_bps", label: "Вход", color: "#63c7b2" }, { key: "net_down_bps", label: "Выход", color: "#a78bfa" }])}${chart("Онлайн-клиенты", [{ key: "online_clients", label: "Клиенты", color: "#8bb7fa" }])}</div>${panel("Inbound этой панели", table(["Inbound", "Порт", "Состояние", "В приложении", "Действия"], inboundRows, "Inbound пока не синхронизированы"))}</div>`;
         target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
     function settingsTabs(active) {
-        return `<div class="settings-tabs" role="tablist" aria-label="Разделы настроек"><button type="button" class="${active === "general" ? "active" : ""}" data-settings-tab="general" role="tab" aria-selected="${active === "general"}">Общие</button><button type="button" class="${active === "version" ? "active" : ""}" data-settings-tab="version" role="tab" aria-selected="${active === "version"}">Версия</button></div>`;
+        return `<div class="settings-tabs" role="tablist" aria-label="Разделы настроек"><button type="button" class="${active === "general" ? "active" : ""}" data-settings-tab="general" role="tab" aria-selected="${active === "general"}">Общие</button><button type="button" class="${active === "finance" ? "active" : ""}" data-settings-tab="finance" role="tab" aria-selected="${active === "finance"}">Финансы</button><button type="button" class="${active === "audit" ? "active" : ""}" data-settings-tab="audit" role="tab" aria-selected="${active === "audit"}">Журнал аудита</button><button type="button" class="${active === "version" ? "active" : ""}" data-settings-tab="version" role="tab" aria-selected="${active === "version"}">Версия</button></div>`;
     }
 
     async function pageSettings(tab = state.settingsTab || "general") {
         state.settingsTab = tab;
         if (tab === "version") {
             await pageVersionSettings();
+            return;
+        }
+        if (tab === "audit") {
+            await pageAudit();
+            return;
+        }
+        if (tab === "finance") {
+            const data = await request("/api/admin/finance/summary");
+            const expenses = data.summary?.expenses ?? 0;
+            workspace.innerHTML = `${settingsTabs("finance")}${pageHeader("Финансы", "Настройка регулярных расходов для финансового прогноза.")}${panel("Регулярные расходы", `<form id="expenses-form" class="form-grid"><label class="form-field"><span class="field-label">Расходы в месяц</span><input class="field" name="amount" type="number" min="0" step="0.01" value="${esc(expenses)}" required></label><div class="form-field form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}`;
             return;
         }
         const [subscription, session] = await Promise.all([
@@ -945,6 +979,15 @@
             showModal("Добавить пользователя", `<form id="new-user-form" class="form-grid"><label class="form-field"><span class="field-label">Имя</span><input class="field" name="name" placeholder="Имя пользователя"></label><label class="form-field"><span class="field-label">Username Telegram</span><input class="field" name="username" placeholder="@username"></label><label class="form-field"><span class="field-label">Telegram ID (если известен)</span><input class="field" name="telegram_id" inputmode="numeric"></label><label class="form-field"><span class="field-label">Телефон (если username неизвестен)</span><input class="field" name="phone" type="tel" autocomplete="tel"></label><input type="hidden" name="role" value="user"><label class="form-field"><span class="field-label">Тип подписки</span><select class="select" name="subscription_type"><option value="personal">Личная</option><option value="family_admin">Администратор группы</option><option value="family_member">Участник группы</option></select></label><label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" name="price_amount" type="number" min="0" step="0.01"></label><label class="form-field"><span class="field-label">Дата окончания</span><input class="field" name="access_until" type="date"></label><label class="form-field"><span class="field-label">День оплаты</span><input class="field" name="billing_day" type="number" min="1" max="31"></label><label class="form-field"><span class="field-label">ID группы (для участника)</span><input class="field" name="group_id" type="number" min="1"></label><label class="form-field full"><span class="checkbox-row"><input type="checkbox" name="allow_placeholder" value="1"> Разрешить временную запись без username / телефона</span></label><div class="form-field full form-actions"><button class="button primary" type="submit">Создать пользователя</button></div></form>`);
         } else if (action === "create-panel") {
             showModal("Добавить сервер", `<form id="panel-create-form" class="form-grid"><label class="form-field"><span class="field-label">Название</span><input class="field" name="name" required placeholder="Lumica PL-1"></label><label class="form-field"><span class="field-label">Регион (2 буквы)</span><input class="field" name="region" required minlength="2" maxlength="2" placeholder="pl"></label><label class="form-field"><span class="field-label">Провайдер</span><select class="select" name="provider"><option value="3xui">3x-ui</option><option value="marzban">Marzban</option></select></label><label class="form-field"><span class="field-label">Адрес панели</span><input class="field" name="base_url" type="url" required placeholder="https://host:2053"></label><label class="form-field"><span class="field-label">Тип авторизации</span><select class="select" name="auth_type"><option value="login_password">Логин и пароль</option><option value="api_token">API token</option></select></label><label class="form-field"><span class="field-label">Логин</span><input class="field" name="username" autocomplete="off"></label><label class="form-field"><span class="field-label">Пароль</span><input class="field" name="password" type="password" autocomplete="new-password"></label><label class="form-field"><span class="field-label">API token (если выбран)</span><input class="field" name="token" type="password" autocomplete="off"></label><label class="form-field"><span class="field-label">Заголовок token</span><input class="field" name="token_header" value="Authorization"></label><label class="form-field"><span class="field-label">Префикс token</span><input class="field" name="token_prefix" value="Bearer"></label><div class="form-field full form-actions"><button class="button primary" type="submit">Проверить и добавить</button></div></form>`);
+        } else if (action === "panel-settings") {
+            const panel = (state.panels || []).find((item) => item.id === resourceId);
+            if (!panel) return;
+            showModal("Настройки сервера", `<div class="server-settings-menu"><button class="button secondary" data-action="edit-panel" data-id="${esc(resourceId)}">Изменить параметры</button><button class="button secondary" data-action="rotate-panel-secret" data-id="${esc(resourceId)}">Сменить доступ</button><button class="button secondary" data-action="toggle-panel-active" data-id="${esc(resourceId)}" data-active="${panel.is_active ? "1" : "0"}">${panel.is_active ? "Отключить сервер" : "Включить сервер"}</button><button class="button danger" data-action="delete-panel" data-id="${esc(resourceId)}">Удалить сервер</button></div>`);
+        } else if (action === "edit-inbound-name") {
+            const data = await request("/api/admin/panel-inbounds");
+            const inbound = (data.inbounds || []).find((item) => Number(item.id) === id);
+            if (!inbound) return;
+            showModal("Название inbound", `<form id="inbound-name-form" class="form-grid"><input type="hidden" name="inbound_id" value="${id}"><label class="form-field full"><span class="field-label">Дружелюбное название</span><input class="field" name="display_name" maxlength="64" value="${esc(inbound.display_name || "")}" placeholder="Например, Основной сервер"></label><small class="muted">Оставьте пустым, чтобы использовать исходное название inbound.</small></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="inbound-name-form">Сохранить</button>');
         } else if (action === "edit-panel") {
             const p = (state.panels || []).find((item) => item.id === resourceId);
             if (!p) throw new Error("Сервер не найден");
@@ -968,11 +1011,6 @@
             await request(`/api/admin/panel-inbounds/${id}/visibility`, { method: "POST", body: { show_in_app: show } });
             toast(show ? "Inbound будет отображаться в приложении" : "Inbound скрыт в приложении");
             await openServer(state.selectedPanelId);
-        } else if (action === "inbound-clients") {
-            const data = await request(`/api/admin/panel-inbounds/${id}/clients`);
-            const clients = data.clients || [];
-            const rows = clients.map((client) => `<tr><td>${esc(client.label || client.identifier || "—")}</td><td>${esc(client.protocol || "—")}</td><td class="mono">${esc(client.identifier || "—")}</td></tr>`).join("");
-            showModal(`Клиенты inbound #${id}`, table(["Клиент", "Протокол", "Идентификатор"], rows, "Клиентов не найдено"));
         } else if (action === "sync-inbounds") {
             if (!confirm("Запустить синхронизацию inbound со всеми активными панелями?")) return;
             await request("/api/admin/sync-inbounds", { method: "POST", body: {} }); toast("Синхронизация запущена"); await pageServers();
@@ -1204,10 +1242,15 @@
                 if (!confirm("Заменить текущий секрет доступа? Старые реквизиты перестанут работать.")) return;
                 await request(`/api/admin/panels/${encodeURIComponent(panelId)}/rotate-secret`, { method: "POST", body: values });
                 toast("Секрет панели заменён"); await openServer(panelId);
+            } else if (form.id === "inbound-name-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                const inboundId = values.inbound_id; delete values.inbound_id;
+                await request(`/api/admin/inbounds/${inboundId}/display-name`, { method: "POST", body: values });
+                modalRoot.innerHTML = ""; toast("Название inbound сохранено"); await openServer(state.selectedPanelId);
             } else if (form.id === "expenses-form") {
                 const amount = new FormData(form).get("amount");
                 await request("/api/admin/finance/expenses", { method: "POST", body: { amount } });
-                toast("Расходы сохранены"); await pageFinance();
+                toast("Расходы сохранены"); await pageSettings("finance");
             } else if (form.id === "settings-form") {
                 const values = Object.fromEntries(new FormData(form).entries());
                 await request("/api/admin/subscription-settings", { method: "POST", body: values });
@@ -1257,20 +1300,7 @@
     });
 
     document.addEventListener("keydown", (event) => {
-        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-            event.preventDefault(); $("#global-search")?.focus();
-        }
         if (event.key === "Escape") { modalRoot.innerHTML = ""; const menu = $("#profile-menu"); if (menu) menu.hidden = true; $("[data-action=profile-menu]")?.setAttribute("aria-expanded", "false"); }
-    });
-
-    $("#global-search")?.addEventListener("input", (event) => {
-        const value = event.target.value.trim();
-        if (!value) return;
-        if (state.route !== "users") {
-            state.route = "users"; location.hash = "/users";
-        }
-        window.clearTimeout(state.searchTimer);
-        state.searchTimer = window.setTimeout(() => pageUsers(value).catch((error) => toast(error.message, "error")), 300);
     });
 
     window.addEventListener("hashchange", async () => {

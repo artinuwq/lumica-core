@@ -1890,6 +1890,7 @@ def register_admin_routes(app, deps):
                         "protocol": inbound.protocol,
                         "port": inbound.port,
                         "remark": inbound.remark,
+                        "display_name": inbound.display_name,
                         "listen": inbound.listen,
                         "enabled": bool(inbound.enabled),
                         "show_in_app": bool(inbound.show_in_app),
