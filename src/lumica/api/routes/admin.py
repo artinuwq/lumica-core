@@ -577,6 +577,9 @@ def register_admin_routes(app, deps):
                 opened_launch = u.id in opened_launch_ids
                 if sub is None and not subscription_type and not opened_launch:
                     continue
+                # Участнику семьи срок и стоимость показываем из подписки админа группы.
+                admin_id = group_admins.get(u.group_id) if u.group_id else None
+                family_sub = latest_subscription.get(admin_id) if admin_id and admin_id != u.id else None
                 users.append(
                     {
                         "id": u.id,
@@ -594,6 +597,10 @@ def register_admin_routes(app, deps):
                         "billing_day": sub.billing_day if sub else None,
                         "access_until": sub.access_until.isoformat() if sub and sub.access_until else None,
                         "servers": list(servers_by_user.get(u.id, {}).values()),
+                        "family": {
+                            "price_amount": str(family_sub.price_amount) if family_sub.price_amount is not None else None,
+                            "access_until": family_sub.access_until.isoformat() if family_sub.access_until else None,
+                        } if family_sub else None,
                     }
                 )
             return jsonify({"ok": True, "users": users})

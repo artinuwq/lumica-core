@@ -282,6 +282,7 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .receipt-image { display: block; max-width: 100%; max-height: 70vh; margin: auto; border-radius: 10px; }
 .subnav-note { padding: 8px 10px; align-self: center; white-space: nowrap; }
 
+.inherited { display: inline-block; padding: 3px 10px; border-radius: 99px; background: rgba(154,170,198,.18); color: var(--lm-muted); white-space: nowrap; }
 /* Переменные админки берутся из lumica-theme.css */
 :root { --bg: var(--lm-bg); --bg-2: var(--lm-surface); --surface: var(--lm-surface); --surface-2: var(--lm-surface-2); --surface-3: var(--lm-surface-3); --line: var(--lm-line); --line-strong: #33497a; --text: var(--lm-text); --muted: var(--lm-muted); --purple: var(--lm-link); --purple-2: var(--lm-accent); --purple-soft: rgba(37,99,217,.18); --green: var(--lm-success); --amber: var(--lm-warning); --red: var(--lm-danger); --radius: var(--lm-radius); font-family: var(--lm-font); }
 .sidebar { background: #0c1625; }

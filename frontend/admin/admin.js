@@ -467,27 +467,37 @@
         const onlineSet = new Set(online.user_ids || []);
         const term = query.trim().toLowerCase();
         const filters = state.userFilters;
+        const typeLabels = { personal: "Персональная", family_admin: "Админ семьи", family_member: "Член семьи" };
+        const userType = (u) => {
+            if (u.is_group_admin) return "family_admin";
+            if (u.family || u.subscription_type === "family_member") return "family_member";
+            return u.subscription_type === "family_admin" ? "family_admin" : "personal";
+        };
         const filtered = users.filter((u) => {
             const matchesTerm = !term || [u.name, u.username, u.telegram_id, u.id].some((v) => String(v ?? "").toLowerCase().includes(term));
-            const matchesStatus = !filters.status || (u.subscription_status || "none") === filters.status;
-            const matchesType = !filters.type || (u.subscription_type || "personal") === filters.type;
+            const matchesType = !filters.type || userType(u) === filters.type;
             const matchesOnline = !filters.online || onlineSet.has(u.id);
-            return matchesTerm && matchesStatus && matchesType && matchesOnline;
+            return matchesTerm && matchesType && matchesOnline;
         });
-        const rows = filtered.map((u) => `
+        const rows = filtered.map((u) => {
+            const member = userType(u) === "family_member";
+            const source = member ? u.family || {} : u;
+            // Серая капсула - значение взято у админа семьи.
+            const value = (text) => member && text !== "—" ? `<span class="inherited" title="Из подписки админа семьи">${text}</span>` : text;
+            return `
             <tr class="clickable-row" data-open-user="${u.id}">
-                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${u.username ? `@${esc(u.username)}` : `ID ${esc(u.telegram_id || "—")}`}</small></div></div></td>
-                <td class="mono">${esc(u.id)}</td><td>${esc(u.subscription_type || "personal")}</td>
-                <td>${badge(u.subscription_status || "не задана", u.subscription_status === "active" ? "success" : u.subscription_status === "expired" ? "danger" : "warning")}</td>
-                <td>${fmtDate(u.access_until)}</td><td>${money(u.price_amount)}</td><td>${u.group_id ? `#${esc(u.group_id)}` : "—"}</td>
-                <td>${number((u.servers || []).length)}</td><td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
-            </tr>`).join("");
+                <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "—")}`}</small></div></div></td>
+                <td>${typeLabels[userType(u)]}</td>
+                <td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
+                <td>${value(fmtDate(source.access_until))}</td><td>${value(money(source.price_amount))}</td>
+                <td>${number((u.servers || []).length)}</td>
+            </tr>`;
+        }).join("");
         workspace.innerHTML = `${pageHeader("Пользователи", "Поиск и управление клиентами, подписками и устройствами.", `<span class="muted">${filtered.length} из ${users.length}</span><button class="button primary" data-action="create-user">＋ Добавить пользователя</button>`)}
-            <section class="panel"><div class="toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username, Telegram ID или ID"><button class="button secondary" data-action="users-search">Найти</button>
-                <select class="select filter-select" id="users-status-filter"><option value="">Все статусы</option><option value="active" ${filters.status === "active" ? "selected" : ""}>Активные</option><option value="expired" ${filters.status === "expired" ? "selected" : ""}>Истекшие</option><option value="paused" ${filters.status === "paused" ? "selected" : ""}>Приостановленные</option><option value="none" ${filters.status === "none" ? "selected" : ""}>Без подписки</option></select>
-                <select class="select filter-select" id="users-type-filter"><option value="">Все типы</option><option value="personal" ${filters.type === "personal" ? "selected" : ""}>Личные</option><option value="family_admin" ${filters.type === "family_admin" ? "selected" : ""}>Администраторы групп</option><option value="family_member" ${filters.type === "family_member" ? "selected" : ""}>Участники групп</option></select>
+            <section class="panel"><div class="toolbar"><div class="toolbar-left"><input class="field" id="users-filter" value="${esc(query)}" placeholder="Имя, username или Telegram ID"><button class="button secondary" data-action="users-search">Найти</button>
+                <select class="select filter-select" id="users-type-filter"><option value="">Все типы</option><option value="personal" ${filters.type === "personal" ? "selected" : ""}>Персональные</option><option value="family_admin" ${filters.type === "family_admin" ? "selected" : ""}>Админы семьи</option><option value="family_member" ${filters.type === "family_member" ? "selected" : ""}>Члены семьи</option></select>
                 <label class="checkbox-row"><input id="users-online-filter" type="checkbox" ${filters.online ? "checked" : ""}> Только онлайн</label></div><div class="toolbar-right"><button class="button ghost" data-action="users-reset">Сбросить</button></div></div>
-            ${table(["Пользователь", "ID", "Тип", "Статус", "Окончание", "Стоимость", "Группа", "Сервера", "Подключение"], rows, "Пользователи не найдены")}</section>`;
+            ${table(["Пользователь", "Тип подписки", "Подключение", "Окончание", "Стоимость", "Сервера"], rows, "Пользователи не найдены")}</section>`;
     }
 
     async function pageUserDetail(userId) {
