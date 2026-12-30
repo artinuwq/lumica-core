@@ -272,11 +272,22 @@
     }
 
     function pageHeader(title, subtitle, actions = "") {
-        return `<div class="page-heading"><div><div class="eyebrow">РАБОЧЕЕ ПРОСТРАНСТВО</div><h2>${esc(title)}</h2><p>${esc(subtitle || "")}</p></div><div class="button-row">${actions}</div></div>`;
+        return `<div class="page-heading"><div><h2>${esc(title)}</h2><p>${esc(subtitle || "")}</p></div><div class="button-row">${actions}</div></div>`;
     }
 
     function panel(title, body, extra = "") {
         return `<section class="panel"><div class="panel-header"><h3>${title}</h3>${extra}</div>${body}</section>`;
+    }
+
+    // Блоки из концепта, для которых ещё нет функционала
+    function soon(body) {
+        return `<div class="soon" tabindex="0" data-tip="Это ещё не работает"><div inert>${body}</div></div>`;
+    }
+    function soonButton(label) {
+        return `<span class="soon-inline" tabindex="0" data-tip="Это ещё не работает"><button class="button secondary" type="button" disabled>${label}</button></span>`;
+    }
+    function trafficMock() {
+        return `<svg class="traffic" viewBox="0 0 600 200" preserveAspectRatio="none"><path class="grid-line" d="M0 40H600M0 90H600M0 140H600M0 190H600"/><path class="in" d="M0 150C40 135 60 175 100 130S160 140 200 100S270 120 310 80S380 100 420 70S500 20 540 75S580 70 600 60"/><path class="out" d="M0 165C40 150 60 185 100 155S160 165 200 130S270 145 310 110S380 130 420 100S500 30 540 100S580 95 600 90"/></svg>`;
     }
 
     function stat(label, value, note = "", icon = "◌", tone = "purple") {
@@ -352,25 +363,27 @@
         const summary = financeData.summary || {};
         $("#nav-users-count").textContent = users.length || "";
         $("#nav-applications-count").textContent = pendingApps.length || "";
-        $("#nav-payments-count").textContent = pendingPayments.length || "";
-        const panelRows = panels.slice(0, 6).map((p) => `<div class="data-row"><div><strong>${esc(p.name || p.id)}</strong><small>${esc(p.region || p.provider || "Серверная панель")}</small></div><div class="data-row-value">${badge(p.health_status || (p.ok ? "online" : "unknown"), p.health_status === "green" || p.ok ? "success" : p.health_status === "red" ? "danger" : "warning")}</div></div>`).join("");
-        const appRows = pendingApps.slice(0, 5).map((a) => `<div class="data-row"><div><strong>${esc(a.full_name || a.name || `Заявка #${a.id}`)}</strong><small>${esc(a.username ? `@${a.username}` : `ID ${a.telegram_id || "—"}`)} · ${fmtDate(a.created_at)}</small></div><button class="button small secondary" data-route="admin/applications">Открыть</button></div>`).join("");
+        if ($("#nav-payments-count")) $("#nav-payments-count").textContent = pendingPayments.length || "";
+        const tone = (p) => p.health_status === "green" || p.ok ? "success" : p.health_status === "red" ? "danger" : "warning";
+        const healthy = panels.filter((p) => tone(p) === "success").length;
+        const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}<span class="soon-inline cpu" tabindex="0" data-tip="Это ещё не работает">CPU —<i></i></span></div>`).join("");
         const paymentRows = pendingPayments.slice(0, 5).map((p) => `<div class="data-row"><div><strong>${esc(p.payer_name || `Плательщик #${p.payer_user_id}`)}</strong><small>${money(p.amount)} · ${fmtDate(p.created_at)}</small></div><button class="button small secondary" data-route="admin/payments">Проверить</button></div>`).join("");
+        const appRows = pendingApps.slice(0, 5).map((a) => `<div class="data-row"><div><strong>${esc(a.full_name || a.name || `Заявка #${a.id}`)}</strong><small>${esc(a.username ? `@${a.username}` : `ID ${a.telegram_id || "—"}`)} · ${fmtDate(a.created_at)}</small></div><button class="button small secondary" data-route="admin/applications">Открыть</button></div>`).join("");
+        const notices = ["Высокая нагрузка на сервер", "Подписка пользователя продлена", "Сервер восстановлен"].map((t) => `<div class="data-row"><strong>${t}</strong><small>—</small></div>`).join("");
         workspace.innerHTML = `
-            ${pageHeader("Обзор", "Ключевые показатели Lumica, платежи и состояние инфраструктуры.", '<button class="button secondary" data-action="refresh">↻ Обновить данные</button>')}
+            ${pageHeader("Главная панель", "Общая информация о вашей инфраструктуре", '<button class="button secondary" data-action="refresh">↻ Обновить</button>')}
             <div class="grid stats-grid">
                 ${stat("Пользователи", number(users.length), "Управляемые записи", "◉")}
-                ${stat("Активные подключения", number(onlineUsers), "По данным онлайн-мониторинга", "⌁", "blue")}
-                ${stat("Ожидают оплаты", number(pendingPayments.length), "Платёжные заявки", "₽", "amber")}
-                ${stat("Заявки на подключение", number(pendingApps.length), "Требуют решения", "▤", "green")}
-                ${stat("Прогноз поступлений", money(summary.receipts), summary.month || "Текущий расчёт", "↗", "green")}
-                ${stat("Долг", money(summary.debt?.amount), `${number(summary.debt?.count || 0)} должников`, "!", "amber")}
+                ${stat("Серверы", `${healthy} / ${panels.length}`, !panels.length ? "Не добавлены" : healthy === panels.length ? "Все работают" : "Есть проблемы", "▤", healthy === panels.length ? "green" : "amber")}
+                ${stat("Подключения", number(onlineUsers), "Сейчас онлайн", "⌁", "blue")}
+                ${stat("Прогноз за месяц", money(summary.receipts), `Долг: ${money(summary.debt?.amount)}`, "₽", "amber")}
             </div>
-            <div class="grid two-col section-gap">
-                ${panel("Состояние серверов", `<div class="data-list">${panelRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все серверы →</button>')}
-                ${panel("Платежи на проверке", `<div class="data-list">${paymentRows || '<div class="empty-state">Нет ожидающих платежей</div>'}</div>`, '<button class="button small ghost" data-route="admin/payments">Все платежи →</button>')}
-                ${panel("Новые заявки", `<div class="data-list">${appRows || '<div class="empty-state">Новых заявок нет</div>'}</div>`, '<button class="button small ghost" data-route="admin/applications">Все заявки →</button>')}
-                ${panel("Финансовый результат", `<div class="kv-grid"><div class="kv"><span>Поступления</span><strong>${money(summary.receipts)}</strong></div><div class="kv"><span>Расходы</span><strong>${money(summary.expenses)}</strong></div><div class="kv"><span>Результат</span><strong>${money(summary.income)}</strong></div></div><p class="muted mt-12">Задолженность не включена в фактические поступления.</p>`, '<button class="button small ghost" data-route="admin/finance">Финансы →</button>')}
+            <div class="grid dash-grid section-gap">
+                ${soon(panel("График трафика", trafficMock()))}
+                ${panel("Состояние серверов", `<div class="data-list">${serverRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все →</button>')}
+                ${panel("Платежи на проверке", `<div class="data-list">${paymentRows || '<div class="empty-state">Нет ожидающих платежей</div>'}</div>`, '<button class="button small ghost" data-route="admin/payments">Все →</button>')}
+                ${soon(panel("Уведомления", `<div class="data-list">${notices}</div>`))}
+                ${panel("Новые заявки", `<div class="data-list">${appRows || '<div class="empty-state">Новых заявок нет</div>'}</div>`, '<button class="button small ghost" data-route="admin/applications">Все →</button>')}
             </div>`;
     }
 
@@ -492,7 +505,7 @@
         const debtors = s.debtors || [];
         const days = Object.entries(byDay).map(([key, v]) => `<div class="data-row"><div><strong>${key === "none" ? "Без дня оплаты" : key === "other" ? "Другие даты" : `День ${key}`}</strong><small>${number(v.payers)} плательщиков</small></div><div class="data-row-value">${money(v.amount)}</div></div>`).join("");
         const debtorRows = debtors.map((d) => `<tr><td><strong>${esc(d.name)}</strong><small>${d.username ? `@${esc(d.username)}` : `ID ${d.user_id}`}</small></td><td>${money(d.amount)}</td><td>${number(d.periods)}</td><td>${fmtDate(d.due_date)}</td><td><button class="button small secondary" data-open-user="${d.user_id}">Профиль</button></td></tr>`).join("");
-        workspace.innerHTML = `${pageHeader("Финансы", "Прогноз подписочных поступлений, расходы и задолженность.", `<button class="button secondary" data-route="admin/payments">Платёжные заявки →</button>`)}
+        workspace.innerHTML = `${pageHeader("Финансы", "Прогноз подписочных поступлений, расходы и задолженность.", `${soonButton("Рассчитать заново")}${soonButton("Экспорт")}<button class="button secondary" data-route="admin/payments">Платёжные заявки →</button>`)}
             <div class="subnav"><button class="active" data-route="admin/finance">Прогноз и расходы</button><button data-route="admin/payments">Платёжные заявки</button><span class="muted subnav-note">Расчёт на ${fmtDate(s.today)}</span></div>
             <div class="grid stats-grid">${stat("Ожидаемые поступления", money(s.receipts), `${number(s.payers)} плательщиков`, "↗", "green")}${stat("Расходы", money(s.expenses), "Регулярные расходы в месяц", "↘", "amber")}${stat("Результат", money(s.income), "Поступления минус расходы", "₽", Number(s.income) >= 0 ? "green" : "red")}${stat("Задолженность", money(s.debt?.amount), `${number(s.debt?.count)} должников`, "!", "amber")}</div>
             ${panel("Фактические поступления", `<div class="notice warning">Фактическая финансовая лента пока не подключена. В проекте существуют отдельные модели Payment и PaymentRequest; перед суммированием их нужно сопоставить и исключить двойной учёт. Подтверждение платежей доступно в разделе платёжных заявок.</div>`, '<button class="button small secondary" data-route="admin/payments">Открыть заявки →</button>')}
@@ -554,7 +567,7 @@
             return `<div class="chart-box"><h4>${label}</h4><svg viewBox="0 0 100 120" preserveAspectRatio="none"><polyline points="${coords}" fill="none" stroke="#a78bfa" stroke-width="2" vector-effect="non-scaling-stroke"/></svg><small class="muted">Мин. ${number(min)} · Макс. ${number(max)}</small></div>`;
         };
         const target = $("#server-detail");
-        target.innerHTML = `<div class="panel"><div class="panel-header"><div><h3>${esc(p.name || p.id)}</h3><small class="muted">${esc(p.base_url || "")}</small></div><div class="button-row"><button class="button small secondary" data-action="edit-panel" data-id="${esc(p.id)}">Настроить</button><button class="button small secondary" data-action="rotate-panel-secret" data-id="${esc(p.id)}">Сменить доступ</button><button class="button small secondary" data-action="toggle-panel-active" data-id="${esc(p.id)}" data-active="${p.is_active ? "1" : "0"}">${p.is_active ? "Отключить" : "Включить"}</button><button class="button small danger" data-action="delete-panel" data-id="${esc(p.id)}">Удалить</button><button class="button small ghost" data-action="close-server">Закрыть</button></div></div><div class="kv-grid"><div class="kv"><span>Состояние</span><strong>${badge(p.health_status || "—")}</strong></div><div class="kv"><span>Последняя проверка</span><strong>${fmtDate(p.last_ok_at, true)}</strong></div><div class="kv"><span>Провайдер</span><strong>${esc(p.provider || "—")}</strong></div></div><div class="notice mt-12">${esc(metrics.text || p.error_message || "Панель не вернула текстовую диагностику.")}</div><div class="subnav section-gap"><button data-history-period="1h" data-panel-id="${esc(p.id)}" class="${period === "1h" ? "active" : ""}">1 час</button><button data-history-period="24h" data-panel-id="${esc(p.id)}" class="${period === "24h" ? "active" : ""}">24 часа</button><button data-history-period="7d" data-panel-id="${esc(p.id)}" class="${period === "7d" ? "active" : ""}">7 дней</button><button data-action="sync-panel-inbounds" data-id="${esc(p.id)}">Синхронизировать inbound</button></div><div class="chart-grid section-gap">${chart("CPU %", "cpu_pct")}${chart("RAM %", "mem_pct")}${chart("Network down · raw netIO", "net_down_bps")}${chart("Network up · raw netIO", "net_up_bps")}${chart("Онлайн-клиенты", "online_clients")}</div><p class="muted mt-12">Для Network-полей показано исходное значение панели: единица измерения netIO пока не подтверждена. Исторические Disk/Uptime в текущей модели отсутствуют и не подменяются нулями.</p>${panel("Inbound этой панели", table(["Inbound", "Порт", "Состояние", "В приложении", "Действия"], inboundRows, "Inbound пока не синхронизированы"))}</div>`;
+        target.innerHTML = `<div class="panel"><div class="panel-header"><div><h3>${esc(p.name || p.id)}</h3><small class="muted">${esc(p.base_url || "")}</small></div><div class="button-row"><button class="button small secondary" data-action="edit-panel" data-id="${esc(p.id)}">Настроить</button><button class="button small secondary" data-action="rotate-panel-secret" data-id="${esc(p.id)}">Сменить доступ</button><button class="button small secondary" data-action="toggle-panel-active" data-id="${esc(p.id)}" data-active="${p.is_active ? "1" : "0"}">${p.is_active ? "Отключить" : "Включить"}</button><button class="button small danger" data-action="delete-panel" data-id="${esc(p.id)}">Удалить</button><button class="button small ghost" data-action="close-server">Закрыть</button></div></div><div class="kv-grid"><div class="kv"><span>Состояние</span><strong>${badge(p.health_status || "—")}</strong></div><div class="kv"><span>Последняя проверка</span><strong>${fmtDate(p.last_ok_at, true)}</strong></div><div class="kv"><span>Провайдер</span><strong>${esc(p.provider || "—")}</strong></div></div><div class="button-row mt-12">${soonButton("Клиенты")}${soonButton("Логи")}${soonButton("Диск")}</div><div class="notice mt-12">${esc(metrics.text || p.error_message || "Панель не вернула текстовую диагностику.")}</div><div class="subnav section-gap"><button data-history-period="1h" data-panel-id="${esc(p.id)}" class="${period === "1h" ? "active" : ""}">1 час</button><button data-history-period="24h" data-panel-id="${esc(p.id)}" class="${period === "24h" ? "active" : ""}">24 часа</button><button data-history-period="7d" data-panel-id="${esc(p.id)}" class="${period === "7d" ? "active" : ""}">7 дней</button><button data-action="sync-panel-inbounds" data-id="${esc(p.id)}">Синхронизировать inbound</button></div><div class="chart-grid section-gap">${chart("CPU %", "cpu_pct")}${chart("RAM %", "mem_pct")}${chart("Network down · raw netIO", "net_down_bps")}${chart("Network up · raw netIO", "net_up_bps")}${chart("Онлайн-клиенты", "online_clients")}</div><p class="muted mt-12">Для Network-полей показано исходное значение панели: единица измерения netIO пока не подтверждена. Исторические Disk/Uptime в текущей модели отсутствуют и не подменяются нулями.</p>${panel("Inbound этой панели", table(["Inbound", "Порт", "Состояние", "В приложении", "Действия"], inboundRows, "Inbound пока не синхронизированы"))}</div>`;
         target.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
@@ -564,7 +577,7 @@
             publicRequest("/api/web/session"),
             publicRequest("/api/web/admin/passkeys").catch(() => null),
         ]);
-        workspace.innerHTML = `${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}
+        workspace.innerHTML = `${pageHeader("Настройки", "Общие параметры и интеграции. Секреты не отображаются и не выдаются в браузер.")}<div class="button-row">${soonButton("Общие")}${soonButton("Уведомления")}${soonButton("Интеграции")}${soonButton("О приложении")}</div>
             <div class="grid two-col">
                 ${panel("Поддержка и описание подписки", `<form id="settings-form" class="form-grid"><label class="form-field full"><span class="field-label">Ссылка на поддержку</span><input class="field" name="support_url" value="${esc(subscription.support_url || "")}" placeholder="https://t.me/..."></label><label class="form-field full"><span class="field-label">Описание мульти-подписки</span><textarea class="textarea" name="description">${esc(subscription.description || "")}</textarea></label><div class="form-field full form-actions"><button class="button primary" type="submit">Сохранить</button></div></form>`)}
                 ${panel("Интеграции", `<div class="data-list"><div class="data-row"><div><strong>Telegram Login · OpenID Connect</strong><small>Проверка состояния интеграции по текущей веб-сессии</small></div>${badge(session.telegram_login ? "Настроен" : "Не настроен", session.telegram_login ? "success" : "warning")}</div><div class="data-row"><div><strong>Время последней сессии</strong><small>Авторизация администратора</small></div><div class="data-row-value">${fmtDate(new Date(), true)}</div></div><div class="data-row"><div><strong>Многофакторная защита</strong><small>Обязательная проверка для веб-админки</small></div>${badge(session.mfa?.passed ? "Подтверждена" : "Не подтверждена", session.mfa?.passed ? "success" : "danger")}</div></div>`)}

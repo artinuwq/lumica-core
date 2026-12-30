@@ -281,3 +281,31 @@ tbody tr[data-row]:hover { background: rgba(167,139,250,.055); }
 .uri-code { display: block; max-width: 100%; overflow-wrap: anywhere; white-space: normal; }
 .receipt-image { display: block; max-width: 100%; max-height: 70vh; margin: auto; border-radius: 10px; }
 .subnav-note { padding: 8px 10px; align-self: center; white-space: nowrap; }
+
+/* Тема по концепту Lumica */
+:root { --bg: #0d0a1f; --bg-2: #120e29; --surface: #17122f; --surface-2: #1d1739; --surface-3: #261e4a; --line: rgba(150,120,255,.14); --line-strong: rgba(150,120,255,.3); --purple: #a879ff; --purple-2: #7c3aed; --radius: 12px; }
+.sidebar { background: #100c25; }
+.brand-mark { background: none; box-shadow: none; color: #9b4dff; font-size: 32px; }
+.brand-word { text-transform: uppercase; letter-spacing: .02em; }
+.brand-word span { text-transform: none; letter-spacing: 0; font-size: 9px; }
+svg.nav-icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.nav-item { min-height: 46px; }
+.nav-item.active { background: rgba(124,58,237,.28); box-shadow: none; }
+.topbar { background: rgba(16,12,37,.9); }
+.panel, .stat-card, .server-card { background: var(--surface); border-color: var(--line); box-shadow: none; }
+.dash-grid { grid-template-columns: minmax(0,1.7fr) minmax(0,1fr); align-items: stretch; }
+.dash-grid .panel { height: 100%; }
+.soon > [inert] { height: 100%; }
+.server-row { display: grid; grid-template-columns: 1fr auto 90px; gap: 12px; align-items: center; padding: 11px 16px; }
+.cpu { font-size: 11px; color: var(--muted); }
+.cpu i { display: block; height: 4px; margin-top: 4px; border-radius: 4px; background: var(--surface-3); }
+.traffic { display: block; width: 100%; height: 220px; fill: none; stroke-width: 2; }
+.traffic .grid-line { stroke: var(--line); }
+.traffic .in { stroke: var(--blue); }
+.traffic .out { stroke: var(--purple); }
+.soon, .soon-inline { position: relative; cursor: not-allowed; }
+.soon-inline { display: inline-block; }
+.soon > [inert], .soon-inline > button { filter: grayscale(1); opacity: .45; pointer-events: none; }
+.soon:hover::after, .soon:focus-visible::after, .soon-inline:hover::after, .soon-inline:focus-visible::after { content: attr(data-tip); position: absolute; z-index: 30; left: 50%; top: 50%; transform: translate(-50%,-50%); white-space: nowrap; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: #2b2545; color: #fff; font-size: 12px; }
+.topbar .soon-inline::after { top: calc(100% + 22px); }
+@media (max-width: 1180px) { .dash-grid { grid-template-columns: minmax(0,1fr); } }
