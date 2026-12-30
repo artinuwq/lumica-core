@@ -310,6 +310,50 @@
         }
     }
 
+    async function loadServerLoadSummary() {
+        const rows = await Promise.all((state.panels || []).slice(0, 6).map(async (panel) => {
+            const data = await request(`/api/admin/panels/${encodeURIComponent(panel.id)}/history?period=1h`).catch(() => ({ samples: [] }));
+            const latest = [...(data.samples || [])].reverse().find((sample) => sample.ok);
+            return { id: panel.id, cpu: latest?.cpu_pct, ram: latest?.mem_pct };
+        }));
+        rows.forEach(({ id, cpu, ram }) => {
+            const target = Array.from(document.querySelectorAll("[data-server-load]")).find((item) => item.dataset.serverLoad === String(id));
+            if (target) target.textContent = `CPU ${cpu == null ? "—" : `${number(cpu)}%`} · RAM ${ram == null ? "—" : `${number(ram)}%`}`;
+        });
+    }
+    async function loadServerLoadHistory(period = state.serverLoadPeriod || "24h") {
+        state.serverLoadPeriod = period;
+        const box = $("#server-load-history");
+        if (!box) return;
+        $$('[data-load-period]').forEach((button) => button.classList.toggle("active", button.dataset.loadPeriod === period));
+        try {
+            const entries = await Promise.all((state.panels || []).map(async (panel) => {
+                const data = await request(`/api/admin/panels/${encodeURIComponent(panel.id)}/history?period=${encodeURIComponent(period)}`).catch(() => ({ samples: [] }));
+                return { panel, samples: data.samples || [] };
+            }));
+            if (!box.isConnected || state.serverLoadPeriod !== period) return;
+            const usable = entries.filter(({ samples }) => samples.some((sample) => sample.ok));
+            if (!usable.length) {
+                box.innerHTML = '<div class="empty-state">Исторических замеров пока нет. Они появятся после работы сборщика метрик.</div>';
+                return;
+            }
+            const metric = (samples, key) => samples.filter((sample) => sample.ok && sample[key] != null).map((sample) => Number(sample[key]));
+            const chart = (values, color) => {
+                if (!values.length) return '<span class="muted">Нет замеров</span>';
+                const min = Math.min(...values), max = Math.max(...values), span = max - min || 1;
+                const points = values.map((value, index) => `${values.length < 2 ? 50 : index * 100 / (values.length - 1)},${35 - (value - min) / span * 28}`).join(" ");
+                return `<svg class="load-sparkline" viewBox="0 0 100 40" preserveAspectRatio="none" aria-hidden="true"><polyline points="${points}" fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+            };
+            box.innerHTML = usable.map(({ panel, samples }) => {
+                const cpu = metric(samples, "cpu_pct"), ram = metric(samples, "mem_pct");
+                const latest = [...samples].reverse().find((sample) => sample.ok);
+                const avg = (values) => values.length ? `${number(values.reduce((sum, value) => sum + value, 0) / values.length)}%` : "—";
+                return `<article class="load-history-row"><div class="load-history-name"><strong>${esc(panel.name || panel.id)}</strong><small>${samples.filter((sample) => sample.ok).length} замеров · актуально ${fmtDate(latest?.sampled_at, true)}</small></div><div class="load-history-metric"><span>CPU · ср. ${avg(cpu)}</span>${chart(cpu, "#9b8cff")}</div><div class="load-history-metric"><span>RAM · ср. ${avg(ram)}</span>${chart(ram, "#61c7b4")}</div><button class="button small ghost" data-open-server="${esc(panel.id)}">Подробнее</button></article>`;
+            }).join("");
+        } catch (error) {
+            box.innerHTML = `<div class="empty-state">${esc(error.message)}</div>`;
+        }
+    }
     function trafficChart(points, period) {
         const values = points.flatMap((p) => [p.up, p.down]).filter((v) => v !== null);
         if (!values.length) return '<div class="empty-state">Замеров за этот период пока нет</div>';
@@ -439,7 +483,7 @@
         if ($("#nav-payments-count")) $("#nav-payments-count").textContent = pendingPayments.length || "";
         const tone = panelTone;
         const healthy = panels.filter((p) => tone(p) === "success").length;
-        const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}<span class="soon-inline cpu" tabindex="0" data-tip="Это ещё не работает">CPU —<i></i></span></div>`).join("");
+        const serverRows = panels.slice(0, 6).map((p) => `<div class="server-row"><strong>${esc(p.name || p.id)}</strong>${badge({ success: "Онлайн", danger: "Ошибка", warning: "Внимание" }[tone(p)], tone(p))}<span class="server-load-inline" data-server-load="${esc(p.id)}">CPU — · RAM —</span></div>`).join("");
         const notices = ["Высокая нагрузка на сервер", "Подписка пользователя продлена", "Сервер восстановлен"].map((t) => `<div class="data-row"><strong>${t}</strong><small>—</small></div>`).join("");
         workspace.innerHTML = `
             ${pageHeader("Главная панель", "Общая информация о вашей инфраструктуре", '<button class="button secondary" data-action="refresh">↻ Обновить</button>')}
@@ -452,10 +496,14 @@
             <div class="grid dash-grid section-gap">
                 ${panel("График трафика", '<div id="traffic-box"><div class="empty-state">Загрузка…</div></div>', '<div class="button-row">' + [["1h", "1ч"], ["24h", "24ч"], ["7d", "7д"]].map(([v, t]) => `<button class="button small secondary" data-period="${v}">${t}</button>`).join("") + "</div>")}
                 ${panel("Состояние серверов", `<div class="data-list">${serverRows || '<div class="empty-state">Серверы пока не добавлены</div>'}</div>`, '<button class="button small ghost" data-route="servers">Все →</button>')}
+                ${panel("История нагрузки", `<div class="load-periods"><button class="button small secondary" data-load-period="1h">1 час</button><button class="button small secondary" data-load-period="24h">24 часа</button><button class="button small secondary" data-load-period="7d">7 дней</button></div><div id="server-load-history" class="load-history-list"><div class="empty-state">Загружаем историю…</div></div>`)}
                 ${panel("Требуют внимания", `<div class="attention"><button type="button" data-route="admin/payments"><strong>${pendingPayments.length}</strong><span>платежей на проверке</span></button><button type="button" data-route="admin/applications"><strong>${pendingApps.length}</strong><span>новых заявок</span></button></div>`)}
                 ${soon(panel("Уведомления", `<div class="data-list">${notices}</div>`))}
             </div>`;
+        state.panels = panels;
         loadTraffic();
+        loadServerLoadSummary();
+        loadServerLoadHistory();
         updateHealth();
     }
 
@@ -868,6 +916,8 @@
         }
         const server = event.target.closest("[data-open-server]");
         if (server) { try { await openServer(server.dataset.openServer); } catch (error) { toast(error.message, "error"); } return; }
+        const loadPeriod = event.target.closest("[data-load-period]");
+        if (loadPeriod) { await loadServerLoadHistory(loadPeriod.dataset.loadPeriod); return; }
         const historyPeriod = event.target.closest("[data-history-period]");
         if (historyPeriod) { try { await openServer(historyPeriod.dataset.panelId, historyPeriod.dataset.historyPeriod); } catch (error) { toast(error.message, "error"); } return; }
         const actionElement = event.target.closest("[data-action]");
