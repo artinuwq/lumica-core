@@ -408,6 +408,8 @@ tbody tr[data-row]:hover { background: rgba(139,183,250,.055); }
 .user-profile-main { flex: 1; min-width: 0; }
 .user-profile-main h2 { margin: 0; font-size: 18px; }
 .user-profile-main p { margin: 6px 0 0; color: var(--muted); font-size: 10px; }
+.client-online-state { display: flex; align-items: center; gap: 8px; margin-top: 7px; }
+.client-online-state small { color: var(--muted-2); font-size: 9px; }
 .compact-stats .stat-card { min-height: 100px; padding: 14px; }
 .compact-stats .stat-value { margin-top: 9px; font-size: 21px; }
 .recipient-list { max-height: 220px; overflow: auto; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; }

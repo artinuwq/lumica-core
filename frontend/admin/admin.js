@@ -553,7 +553,7 @@
             <tr class="clickable-row ${filters.type === "family" ? (userType(u) === "family_admin" ? "family-admin-row" : "family-member-row") : ""}" data-open-user="${u.id}">
                 <td><div class="user-cell"><span class="table-avatar">${esc((u.name || u.username || "?").slice(0, 1).toUpperCase())}</span><div><strong>${esc(u.name || "Без имени")}</strong><small>${identifiersHidden ? "\u2022\u2022\u2022\u2022" : u.username ? `@${esc(u.username)}` : `Telegram ID ${esc(u.telegram_id || "\u2014")}`}</small></div></div></td>
                 <td>${typeLabels[userType(u)]}</td>
-                <td>${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
+                <td title="${esc(onlineSet.has(u.id) ? "Клиент в сети" : online.last_seen?.[u.id] ? `Последняя активность: ${fmtDate(new Date(Number(online.last_seen[u.id])), true)}` : "Клиент не в сети, время последней активности неизвестно")}">${onlineSet.has(u.id) ? badge("Онлайн", "success") : badge("Не в сети")}</td>
                 <td>${value(fmtDate(source.access_until))}</td><td>${demoMode ? "—" : value(money(source.price_amount))}</td>
                 <td>${number((u.servers || []).length)}</td>
             </tr>`;
@@ -568,11 +568,12 @@
 
     async function pageUserDetail(userId) {
         if (!Number.isInteger(userId) || userId < 1) throw new Error("Некорректный ID пользователя");
-        const [overviewData, bindingData, deviceData, eventData] = await Promise.all([
+        const [overviewData, bindingData, deviceData, eventData, onlineData] = await Promise.all([
             request(`/api/admin/users/${userId}/overview`),
             request(`/api/admin/users/${userId}/bindings`).catch(() => ({ bindings: [] })),
             request(`/api/admin/devices?user_id=${userId}`).catch(() => ({ devices: [], records: [] })),
             request(`/api/admin/audit/events?limit=100`).catch(() => ({ events: [] })),
+            request("/api/admin/online?cached=1").catch(() => ({})),
         ]);
         const data = overviewData.overview || overviewData;
         state.user = data;
@@ -582,6 +583,8 @@
         const devices = deviceData.devices || [];
         const records = (deviceData.records || []).filter((x) => Number(x.user_id) === userId);
         const bindings = bindingData.bindings || bindingData.accounts || [];
+        const isOnline = (onlineData.user_ids || []).includes(userId);
+        const lastSeen = Number(onlineData.last_seen?.[userId] || 0);
         const events = (eventData.events || []).filter((x) => x.subject_user_id === userId);
         const tabs = [["actions", "Действия"], ["renew", "\u041f\u043e\u0434\u043f\u0438\u0441\u043a\u0430"], ["subscriptions", "Подписки"], ["group", "Группа"], ["devices", "Устройства"], ["history", "История"]];
         if (!group) {
@@ -601,10 +604,10 @@
                 <section class="subscription-overview-card"><div class="subscription-card-heading"><div><h3>\u041f\u0430\u0440\u0430\u043c\u0435\u0442\u0440\u044b \u043f\u043e\u0434\u043f\u0438\u0441\u043a\u0438</h3><p>\u0421\u0442\u0430\u0442\u0443\u0441, \u0446\u0435\u043d\u0430 \u0438 \u0440\u0435\u043a\u0432\u0438\u0437\u0438\u0442\u044b</p></div><button class="button small secondary" type="button" data-action="edit-subscription-settings">\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c</button></div><div class="subscription-read-values"><div><span>\u0421\u0442\u0430\u0442\u0443\u0441</span><strong>${badge(sub.status || "\u041d\u0435 \u0437\u0430\u0434\u0430\u043d", sub.status === "active" ? "success" : "warning")}${sub.is_frozen ? ` ${badge("\u0417\u0430\u043c\u043e\u0440\u043e\u0436\u0435\u043d\u0430", "danger")}` : ""}</strong></div><div><span>\u0421\u0442\u043e\u0438\u043c\u043e\u0441\u0442\u044c</span><strong>${money(sub.price_amount)}</strong></div><div class="subscription-read-wide"><span>\u0420\u0435\u043a\u0432\u0438\u0437\u0438\u0442\u044b / \u043a\u043e\u043c\u043c\u0435\u043d\u0442\u0430\u0440\u0438\u0439</span><strong>${esc(sub.billing_details || "\u041d\u0435 \u0437\u0430\u0434\u0430\u043d\u044b")}</strong></div><div class="subscription-read-wide"><span>\u0417\u0430\u043c\u0435\u0442\u043a\u0438</span><strong>${esc(sub.notes || "\u041d\u0435\u0442 \u0437\u0430\u043c\u0435\u0442\u043e\u043a")}</strong></div></div></section>
             </div>`;
         else if (tab === "subscriptions") {
-            const sourceRows = bindings.map((b) => `<tr><td>${esc(b.panel_name || b.panel_id || "Панель")}</td><td>${esc(b.identifier || b.email || b.username || "—")}</td><td>${badge(b.status || "—", b.status === "active" ? "success" : "warning")}</td><td>${esc(b.inbound_remark || b.external_inbound_id || "—")}</td></tr>`).join("");
+            const sourceRows = bindings.map((b) => `<tr><td>${esc(b.panel_name || b.panel_id || "Панель")}</td><td>${esc(b.identifier || b.email || b.username || "—")}</td><td>${badge(b.status || "—", b.status === "active" ? "success" : "warning")}</td></tr>`).join("");
             state.currentServerOrder = (data.server_priority?.servers || []).map((item) => item.panel_id);
             const orderRows = (data.server_priority?.servers || []).map((item, index) => `<div class="data-row"><div><strong>${index === 0 ? "Primary" : `Fallback ${index}`}</strong><small>${esc(item.name || item.panel_id)}</small></div><div class="button-row"><button class="button small secondary" data-order-up="${index}" ${index === 0 ? "disabled" : ""}>↑</button><button class="button small secondary" data-order-down="${index}" ${index === state.currentServerOrder.length - 1 ? "disabled" : ""}>↓</button></div></div>`).join("");
-            body = `<div class="grid two-col section-gap"><div>${panel("Primary / Fallback", `<div id="server-order-list" class="data-list">${orderRows || '<div class="empty-state">Серверы для пользователя не определены</div>'}</div><div class="button-row mt-12"><button class="button primary" data-action="save-server-order" data-user-id="${userId}">Сохранить порядок</button><button class="button ghost" data-action="reset-server-order" data-user-id="${userId}">Автовыбор</button></div>`)}</div><div>${panel("Мульти-подписка", `<p class="muted">Обновить источники, проверить статус и получить персональную ссылку.</p><div class="button-row"><button class="button primary" data-action="load-bulk" data-user-id="${userId}">Обновить данные</button><button class="button secondary" data-action="bulk-probe" data-user-id="${userId}">Проверить источники</button></div><div id="bulk-result" class="section-gap"></div>`)}</div></div><div class="section-gap">${table(["Панель", "Клиент", "Статус", "Inbound"], sourceRows, "Привязки не найдены")}</div>`;
+            body = `<div class="grid two-col section-gap"><div>${panel("Primary / Fallback", `<div id="server-order-list" class="data-list">${orderRows || '<div class="empty-state">Серверы для пользователя не определены</div>'}</div><div class="button-row mt-12"><button class="button primary" data-action="save-server-order" data-user-id="${userId}">Сохранить порядок</button><button class="button ghost" data-action="reset-server-order" data-user-id="${userId}">Автовыбор</button></div>`)}</div><div>${panel("Мульти-подписка", `<p class="muted">Обновить источники, проверить статус и получить персональную ссылку.</p><div class="button-row"><button class="button primary" data-action="load-bulk" data-user-id="${userId}">Обновить данные</button><button class="button secondary" data-action="bulk-probe" data-user-id="${userId}">Проверить источники</button></div><div id="bulk-result" class="section-gap"></div>`)}</div></div><div class="section-gap">${panel("Подключения", table(["Панель", "Клиент", "Статус"], sourceRows, "Привязки не найдены"), `<button class="button small primary" data-action="add-user-subscription" data-user-id="${userId}">＋ Добавить подключение</button>`)}</div>`;
         } else if (tab === "group") {
             const members = (data.administered_groups || []).flatMap((g) => (g.members || []).map((m) => `<tr><td>${esc(g.name || `Группа #${g.id}`)}</td><td>${esc(m.name || `#${m.id}`)}</td><td>${esc(m.username ? `@${m.username}` : "—")}</td><td>${badge(m.subscription_status || "—")}</td><td><button class="button small secondary" data-open-user="${m.id}">Открыть</button></td></tr>`)).join("");
             body = group ? `<div class="kv-grid"><div class="kv"><span>Группа</span><strong>${esc(group.name || `#${group.id}`)}</strong></div><div class="kv"><span>Администратор</span><strong>${esc(group.admin_name || "—")}</strong></div><div class="kv"><span>Роль</span><strong>${group.is_admin ? "Администратор" : "Участник"}</strong></div></div>` : '<div class="empty-state">Пользователь не состоит в группе.</div>';
@@ -618,7 +621,7 @@
         }
         workspace.innerHTML = `
             <div class="breadcrumbs"><button class="button ghost small" data-route="users">← Пользователи</button><span>/</span><span>Пользователь #${userId}</span></div>
-            <div class="user-profile-head"><span class="profile-avatar large">${esc((user.name || user.username || "?").slice(0,1).toUpperCase())}</span><div class="user-profile-main"><h2>${esc(user.name || "Без имени")}</h2><p>${user.username ? `@${esc(user.username)} · ` : ""}Telegram ID: ${esc(user.telegram_id || "—")} · Внутренний ID: ${userId}</p></div><div>${badge(sub.status || "без подписки", sub.status === "active" ? "success" : "warning")}</div></div>
+            <div class="user-profile-head"><span class="profile-avatar large">${esc((user.name || user.username || "?").slice(0,1).toUpperCase())}</span><div class="user-profile-main"><h2>${esc(user.name || "Без имени")}</h2><p>${user.username ? `@${esc(user.username)} · ` : ""}Telegram ID: ${esc(user.telegram_id || "—")} · Внутренний ID: ${userId}</p><div class="client-online-state">${badge(isOnline ? "В сети" : "Не в сети", isOnline ? "success" : "neutral")}${!isOnline ? `<small>Последняя активность: ${lastSeen ? fmtDate(new Date(lastSeen), true) : "неизвестна"}</small>` : ""}</div></div><div>${badge(sub.status || "без подписки", sub.status === "active" ? "success" : "warning")}</div></div>
             <div class="grid stats-grid compact-stats">${stat("До окончания", fmtDate(sub.access_until), "Подписка", "◷")}${stat("Стоимость", money(sub.price_amount), "За период", "₽", "green")}${stat("Устройства", number(devices.length), "Обнаружено", "⌘", "blue")}${stat("Подключения", number(data.connections?.active), `из ${number(data.connections?.limit)} доступных`, "⌁", "purple")}</div>
             <div class="subnav">${tabs.map(([key, label]) => `<button class="${tab === key ? "active" : ""}" data-user-tab="${key}">${label}</button>`).join("")}</div>
             ${panel(tabs.find((x) => x[0] === tab)?.[1] || "Данные", body)}
@@ -1003,6 +1006,21 @@
             showModal("Добавить пользователя", `<form id="new-user-form" class="form-grid"><label class="form-field"><span class="field-label">Имя</span><input class="field" name="name" placeholder="Имя пользователя"></label><label class="form-field"><span class="field-label">Username Telegram</span><input class="field" name="username" placeholder="@username"></label><label class="form-field"><span class="field-label">Telegram ID (если известен)</span><input class="field" name="telegram_id" inputmode="numeric"></label><label class="form-field"><span class="field-label">Телефон (если username неизвестен)</span><input class="field" name="phone" type="tel" autocomplete="tel"></label><input type="hidden" name="role" value="user"><label class="form-field"><span class="field-label">Тип подписки</span><select class="select" name="subscription_type"><option value="personal">Личная</option><option value="family_admin">Администратор группы</option><option value="family_member">Участник группы</option></select></label><label class="form-field"><span class="field-label">Стоимость, ₽</span><input class="field" name="price_amount" type="number" min="0" step="0.01"></label><label class="form-field"><span class="field-label">Дата окончания</span><input class="field" name="access_until" type="date"></label><label class="form-field"><span class="field-label">День оплаты</span><input class="field" name="billing_day" type="number" min="1" max="31"></label><label class="form-field"><span class="field-label">ID группы (для участника)</span><input class="field" name="group_id" type="number" min="1"></label><label class="form-field full"><span class="checkbox-row"><input type="checkbox" name="allow_placeholder" value="1"> Разрешить временную запись без username / телефона</span></label><div class="form-field full form-actions"><button class="button primary" type="submit">Создать пользователя</button></div></form>`);
         } else if (action === "create-panel") {
             showModal("Добавить сервер", `<form id="panel-create-form" class="form-grid"><label class="form-field"><span class="field-label">Название</span><input class="field" name="name" required placeholder="Lumica PL-1"></label><label class="form-field"><span class="field-label">Регион (2 буквы)</span><input class="field" name="region" required minlength="2" maxlength="2" placeholder="pl"></label><label class="form-field"><span class="field-label">Провайдер</span><select class="select" name="provider"><option value="3xui">3x-ui</option><option value="marzban">Marzban</option></select></label><label class="form-field"><span class="field-label">Адрес панели</span><input class="field" name="base_url" type="url" required placeholder="https://host:2053"></label><label class="form-field"><span class="field-label">Тип авторизации</span><select class="select" name="auth_type"><option value="login_password">Логин и пароль</option><option value="api_token">API token</option></select></label><label class="form-field"><span class="field-label">Логин</span><input class="field" name="username" autocomplete="off"></label><label class="form-field"><span class="field-label">Пароль</span><input class="field" name="password" type="password" autocomplete="new-password"></label><label class="form-field"><span class="field-label">API token (если выбран)</span><input class="field" name="token" type="password" autocomplete="off"></label><label class="form-field"><span class="field-label">Заголовок token</span><input class="field" name="token_header" value="Authorization"></label><label class="form-field"><span class="field-label">Префикс token</span><input class="field" name="token_prefix" value="Bearer"></label><div class="form-field full form-actions"><button class="button primary" type="submit">Проверить и добавить</button></div></form>`);
+        } else if (action === "add-user-subscription") {
+            const userId = Number(resourceId);
+            const [clientData, bindingData] = await Promise.all([
+                request("/api/admin/panel-clients"),
+                request(`/api/admin/users/${userId}/bindings`).catch(() => ({ bindings: [] })),
+            ]);
+            const owned = new Set((bindingData.bindings || []).map((binding) => `${binding.panel_id || ""}::${String(binding.identifier || binding.email || "").toLowerCase()}`));
+            const choices = (clientData.clients || []).filter((client) => !client.bound && !owned.has(`${client.panel_id || ""}::${String(client.email || "").toLowerCase()}`));
+            if (!choices.length) {
+                toast("Нет свободных подключений на панелях", "error");
+                return;
+            }
+            state.pendingPanelClientChoices = choices;
+            const options = choices.map((client, index) => `<option value="${index}">${esc(client.email || client.comment || "Клиент")} · ${esc(client.panel_name || client.panel_id || "Панель")}</option>`).join("");
+            showModal("Добавить подключение", `<form id="user-add-subscription-form" class="form-grid"><input type="hidden" name="user_id" value="${userId}"><label class="form-field full"><span class="field-label">Клиент панели</span><select class="select" name="client_index" required>${options}</select></label><p class="muted">Выберите существующее подключение, чтобы привязать его к этому пользователю.</p></form>`, '<button class="button secondary" type="button" data-action="close-modal">Отмена</button><button class="button primary" type="submit" form="user-add-subscription-form">Добавить</button>');
         } else if (action === "panel-settings") {
             const panel = (state.panels || []).find((item) => item.id === resourceId);
             if (!panel) return;
@@ -1271,6 +1289,16 @@
                 const inboundId = values.inbound_id; delete values.inbound_id;
                 await request(`/api/admin/inbounds/${inboundId}/display-name`, { method: "POST", body: values });
                 modalRoot.innerHTML = ""; toast("Название inbound сохранено"); await openServer(state.selectedPanelId);
+            } else if (form.id === "user-add-subscription-form") {
+                const values = Object.fromEntries(new FormData(form).entries());
+                const userId = Number(values.user_id);
+                const client = state.pendingPanelClientChoices?.[Number(values.client_index)];
+                if (!client) throw new Error("Не удалось выбрать подключение");
+                const result = await request(`/api/admin/clients/${userId}`, { method: "PATCH", body: { bindings: [{ panel_id: client.panel_id, email: client.email, label: client.comment || client.email, sub_id: client.sub_id, inbound_ids: client.inbound_ids || [] }] } });
+                if (result.failures?.length) throw new Error(result.failures.map((item) => item.error).filter(Boolean).join("; ") || "Не удалось привязать подключение");
+                modalRoot.innerHTML = ""; state.pendingPanelClientChoices = []; state.userTab = "subscriptions";
+                toast(result.warnings?.length ? `Подключение добавлено. ${result.warnings[0]}` : "Подключение добавлено");
+                await pageUserDetail(userId);
             } else if (form.id === "expenses-form") {
                 const amount = new FormData(form).get("amount");
                 await request("/api/admin/finance/expenses", { method: "POST", body: { amount } });
